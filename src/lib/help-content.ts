@@ -53,20 +53,20 @@ export const SECTIONS: HelpSection[] = [
   },
   {
     id: 'how-emi-works',
-    icon: 'battery',
+    icon: 'puzzle',
     chapter: 'expenses',
     title: 'How EMIs work',
-    summary: 'A big buy, paid off one bar a month.',
-    keywords: ['emi', 'instalment', 'installment', 'loan', 'monthly', 'pay off', 'phone'],
+    summary: 'A big buy, paid off one piece a month.',
+    keywords: ['emi', 'instalment', 'installment', 'loan', 'monthly', 'pay off', 'jigsaw'],
     flag: 'emi',
     story: {
-      kind: 'charge',
+      kind: 'jigsaw',
       beats: [
-        'An EMI is like charging a phone: ₹60,000 over 12 months fills its battery one bar at a time.',
-        'Each month you pay the instalment, added by itself on the same day. One bar charges, and Ravi and Meera each owe you their share.',
-        'Everyone’s share of each instalment counts in balances. The rest waits: 3 of 12 added, ₹45,000 left.',
-        '**Pay off the rest now** charges every bar left in one go: you pay what is left, and their shares of it count too.',
-        'Paid off: the phone is yours, in 4 instalments, and nothing more is added. **Stop** ends one early with no last instalment.',
+        'An EMI is like a jigsaw of the thing you bought, one piece a month. This fridge is ₹36,000 over 12 months.',
+        'In January you pay the first instalment, ₹3,000, added by itself. One piece goes in, and Ravi and Meera each owe you ₹1,000.',
+        'Each month adds a piece. Only the pieces in place count in balances: 3 of 12 so far, ₹27,000 left.',
+        '**Pay off the rest now** puts every piece left in at once: you pay ₹27,000 as one last instalment, and their shares of it count too.',
+        'The fridge is whole, paid off in 4 instalments, and nothing more is added. **Stop** ends one early with no last instalment.',
       ],
     },
     points: [
@@ -1171,7 +1171,7 @@ export const SECTIONS: HelpSection[] = [
   },
   {
     id: 'emi',
-    icon: 'battery',
+    icon: 'puzzle',
     chapter: 'expenses',
     title: 'Pay for something in EMIs',
     summary: 'A total paid in equal monthly instalments, added for you.',

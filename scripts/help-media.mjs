@@ -203,9 +203,9 @@ const SHOTS = [
     id: 'emi',
     go: async (page, url) => {
       await page.goto(`${url}/add?group=g_flat`)
-      await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Phone')
+      await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Fridge')
       // the amount first, as e2e/emi.spec.ts does: picking EMI carries it over as the plan's Total
-      await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('60000')
+      await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('36000')
       await byId(page, 'emi-mode').click()
       await byId(page, 'emi-months-12').click()
       await byId(page, 'emi-plan').waitFor()

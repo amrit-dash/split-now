@@ -772,15 +772,15 @@ Object.assign(SCENES, {
     settings('Add expense', [
       // EMI stays picked after its own step, as it does in the form
       { kind: 'chips', items: [{ label: 'Money spent' }, { label: 'EMI', mark: 'mode', on: true }, { label: 'Money received' }] },
-      { kind: 'field', label: 'What was it for?', value: 'Phone', icon: '🛍️' },
-      { kind: 'field', label: 'Total', value: '₹60,000' },
+      { kind: 'field', label: 'What was it for?', value: 'Fridge', icon: '🛍️' },
+      { kind: 'field', label: 'Total', value: '₹36,000' },
       // step 2 names the Months: the pointer picks 12
       { kind: 'chips', items: [{ label: '3' }, { label: '6' }, { label: '12', mark: 'total-months' }, { label: '24' }, { label: 'Other' }] },
-      { kind: 'note', label: '₹5,000 a month · 12 instalments' },
+      { kind: 'note', label: '₹3,000 a month · 12 instalments' },
     ]),
-    settings('Phone', [
-      { kind: 'row', label: 'EMI · ₹5,000 a month', value: '3 of 12 added', mark: 'progress' },
-      { kind: 'note', label: '₹45,000 left · next on 1 Apr' },
+    settings('Fridge', [
+      { kind: 'row', label: 'EMI · ₹3,000 a month', value: '3 of 12 added', mark: 'progress' },
+      { kind: 'note', label: '₹27,000 left · next on 1 Apr' },
       { kind: 'button', label: 'Pay off the rest now', primary: true, mark: 'payoff', items: [{ label: 'Stop' }] },
     ]),
   ],

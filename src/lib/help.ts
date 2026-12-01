@@ -30,7 +30,7 @@ export interface HelpStep {
  * Split Now thinks, not a list of taps. Each draws a fixed number of beats (STORY_BEATS), and
  * the section's `story.beats` are the captions, one per beat.
  */
-export type StoryKind = 'pot' | 'seesaw' | 'untangle' | 'remainder' | 'vault' | 'filter' | 'knife' | 'jug' | 'jars' | 'doors' | 'pro' | 'charge'
+export type StoryKind = 'pot' | 'seesaw' | 'untangle' | 'remainder' | 'vault' | 'filter' | 'knife' | 'jug' | 'jars' | 'doors' | 'pro' | 'jigsaw'
 
 export const STORY_BEATS: Record<StoryKind, number> = {
   pot: 4,
@@ -44,7 +44,7 @@ export const STORY_BEATS: Record<StoryKind, number> = {
   jars: 3,
   doors: 3,
   pro: 4,
-  charge: 5,
+  jigsaw: 5,
 }
 
 export interface HelpSection {
@@ -115,7 +115,7 @@ export const STORY_ANIM_MS: Record<StoryKind, number[]> = {
   jars: [1350, 1800, 1850],
   doors: [1700, 1500, 2300],
   pro: [1600, 2100, 1300, 1300],
-  charge: [1500, 2050, 3000, 2600, 1300],
+  jigsaw: [0, 1150, 2150, 1800, 1200],
 }
 
 /** An explainer beat stays until its caption is read and its picture has finished, plus a moment to take it in. */
