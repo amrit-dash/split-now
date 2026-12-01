@@ -160,6 +160,13 @@ export function withVault(inner: Repo): Repo {
       if (!k) return inner.saveRecurringOccurrences(template, occurrences)
       return inner.saveRecurringOccurrences(await sealExpense(k, template), await Promise.all(occurrences.map((o) => sealExpense(k, o))))
     },
+    payOffEmi: async (template: Expense, occurrences: Expense[], payoff: Expense) => {
+      // Sealed like the catch-up's: the template, the instalments due and the pay-off.
+      const k = keyFor(template.groupId)
+      if (!k) return inner.payOffEmi(template, occurrences, payoff)
+      const seal = (e: Expense) => sealExpense(k, e)
+      return inner.payOffEmi(await seal(template), await Promise.all(occurrences.map(seal)), await seal(payoff))
+    },
     flagExpense: async (group: Group, expense: Expense, reason: string) => {
       const k = keyFor(group.id)
       return k

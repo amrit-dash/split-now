@@ -106,7 +106,8 @@ import {
 import { editAutoApproved } from '@/lib/approval'
 import { CAPTURES_SHOWN_DAYS } from '@/lib/capture'
 import { EMPTY_INBOX_STATE, parseInboxState } from '@/lib/inbox'
-import { expenseEditPatch, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, prepareSettlementSave } from '@/lib/trust'
+import { expenseEditPatch, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff, prepareSettlementSave } from '@/lib/trust'
+import { EMI_ENDED } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -1469,6 +1470,21 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       batch.update(doc(db, 'groups', template.groupId, 'expenses', template.id), { recurrence: template.recurrence ?? deleteField() })
       if (occurrences.length) batch.update(groupRef(template.groupId), { updatedAt: Date.now() })
       fire(batch, `Adding recurring “${template.description}”`)
+    },
+
+    async payOffEmi(template, occurrences, payoff) {
+      const r = expenseRef(template.groupId, template.id)
+      const [stored, group] = await Promise.all([latest<Expense>(r), cachedGroup(template.groupId)])
+      if (!stored || stored.deletedAt || !stored.recurrence) throw new Error(EMI_ENDED)
+      const batch = writeBatch(db)
+      for (const o of occurrences) batch.set(expenseRef(o.groupId, o.id), prepareOccurrence(o, group ?? {}))
+      const next = preparePayOff(payoff, me())
+      batch.set(expenseRef(next.groupId, next.id), next)
+      // An edit by whoever taps it (the rules want the editor named); amount, date and plan stay.
+      batch.update(r, { recurrence: deleteField(), updatedAt: Date.now(), updatedBy: me() })
+      batch.update(groupRef(template.groupId), { updatedAt: Date.now() })
+      log(batch, template.groupId, expenseSaveActivity(undefined, next, await actCtx(template.groupId, next, group)))
+      fire(batch, `Paying off “${template.description}”`)
     },
 
     async bulkImport(groupId, expenses, settlements) {

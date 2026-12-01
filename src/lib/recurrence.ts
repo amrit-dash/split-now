@@ -167,9 +167,18 @@ function occurrenceIndex(anchor: string, freq: RecurrenceFreq, date: string): nu
 function emiCopy(template: Expense, copy: Expense): Expense {
   const emi = template.emi!
   const n = occurrenceIndex(template.date, template.recurrence?.freq ?? 'monthly', copy.date) + 1
-  const amount = emiInstalment(emi.total, emi.months, n)
-  const splitInput = scaleSplitInput(template.splitInput, emi.total, amount) ?? template.splitInput
-  const out: Expense = { ...copy, amount, splitInput, emi: { total: emi.total, months: emi.months, n } }
+  return emiPart(template, copy, emiInstalment(emi.total, emi.months, n), { total: emi.total, months: emi.months, n })
+}
+
+/**
+ * `copy` turned into one part of the template's EMI plan worth `amount` (an instalment, or the
+ * pay-off): who paid and the shares scaled to it, the shares worked out from the split input the
+ * way emiCopy explains.
+ */
+export function emiPart(template: Expense, copy: Expense, amount: number, emi: NonNullable<Expense['emi']>): Expense {
+  const total = template.emi?.total ?? template.amount
+  const splitInput = scaleSplitInput(template.splitInput, total, amount) ?? template.splitInput
+  const out: Expense = { ...copy, amount, splitInput, emi }
   if (amount !== template.amount) out.paidBy = reallocate(template.paidBy, amount)
   try {
     out.splits = computeSplits(amount, template.splitType, splitInput, splitMembers(template.splits, splitInput))

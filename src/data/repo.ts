@@ -468,6 +468,16 @@ export interface Repo {
    * (only that field is touched) in one atomic write.
    */
   saveRecurringOccurrences(template: Expense, occurrences: Expense[]): Promise<void>
+  /**
+   * EMI "Pay off the rest now" (src/lib/emi.ts planPayOff) in one atomic write: the instalments
+   * that were due and not yet added (as catch-up writes them, prepareOccurrence), the pay-off as
+   * a new expense by the signed-in user (preparePayOff: no OK of its own), and the template's
+   * schedule removed as an edit by them (only `recurrence`, `updatedAt` and `updatedBy` change).
+   * Like saveExpense it first asks the server for the template (up to 1.5 s) and throws when the
+   * plan has already ended there; the write itself is fire-and-forget, and a refusal (say an
+   * instalment edited down so the pay-off would overrun the total) arrives through onError.
+   */
+  payOffEmi(template: Expense, occurrences: Expense[], payoff: Expense): Promise<void>
 
   /**
    * Bulk import (Splitwise / CSV): writes many expenses and settlements into a group the

@@ -1,15 +1,16 @@
 /**
  * The app's own EMI writes pass the rules: every instalment catch-up adds (src/lib/recurrence.ts
- * planCatchUp), written as one batch with the template's schedule moving on, the way the repo does.
+ * planCatchUp), written as one batch with the template's schedule moving on, and Pay off the rest
+ * now (src/lib/emi.ts planPayOff), written the way firebaseRepo.payOffEmi does.
  */
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
-import { assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
+import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import { deleteField, doc, setDoc, writeBatch } from 'firebase/firestore'
 import type { Expense } from '../src/types'
-import { emiInstalment, emiUntil } from '../src/lib/emi'
+import { emiInstalment, emiUntil, payOffFits, planPayOff } from '../src/lib/emi'
 import { firstNextDate, planCatchUp } from '../src/lib/recurrence'
-import { prepareOccurrence } from '../src/lib/trust'
+import { prepareOccurrence, preparePayOff } from '../src/lib/trust'
 
 let env: RulesTestEnvironment
 
@@ -95,4 +96,62 @@ describe('EMI catch-up from the app', () => {
       await assertSucceeds(batch.commit())
     })
   }
+})
+
+describe('EMI pay-off from the app', () => {
+  /**
+   * A plan started 15 Jun with instalments 2 to 4 added (Jul to Sep), stored as the app leaves them.
+   * `edit` changes the stored instalments first (an instalment edited down).
+   */
+  async function stored(edit: (copies: Expense[]) => Expense[] = (c) => c) {
+    const tpl = template('2026-06-15', 60000, 12)
+    const caught = planCatchUp(tpl, '2026-09-20')
+    if (!caught) throw new Error('nothing due')
+    const copies = edit(caught.occurrences.map((o) => prepareOccurrence(o, group)))
+    const now = caught.template
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore()
+      for (const e of [now, ...copies]) {
+        const { id, ...data } = plain(e)
+        await setDoc(doc(fs, `groups/g1/expenses/${id}`), data)
+      }
+    })
+    return { tpl: now, all: [now, ...copies] }
+  }
+
+  /** bob taps Pay off the rest now on 15 Oct, when instalment 5 is due and not yet added. */
+  function payOffBatch(tpl: Expense, all: Expense[]) {
+    const plan = planPayOff(tpl, all, '2026-10-15', 5)
+    if (!plan) throw new Error('nothing to pay off')
+    const fs = env.authenticatedContext('bob').firestore()
+    const batch = writeBatch(fs)
+    for (const o of plan.occurrences) {
+      const { id, ...data } = plain(prepareOccurrence(o, group))
+      batch.set(doc(fs, `groups/g1/expenses/${id}`), data)
+    }
+    const payoff = preparePayOff(plan.payoff, 'bob')
+    const { id, ...data } = plain(payoff)
+    batch.set(doc(fs, `groups/g1/expenses/${id}`), data)
+    batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: deleteField(), updatedAt: 6, updatedBy: 'bob' })
+    batch.update(doc(fs, 'groups/g1'), { updatedAt: 6 })
+    return { batch, plan, payoff }
+  }
+
+  it('writes the due instalment, the pay-off and the end of the schedule in one batch', async () => {
+    const { tpl, all } = await stored()
+    const { batch, plan, payoff } = payOffBatch(tpl, all)
+    if (plan.occurrences.map((o) => o.id).join() !== 'e1_2026-10-15') throw new Error('instalment 5 not planned')
+    if (payoff.amount !== 35000 || payoff.emi?.n !== 6) throw new Error(`pay-off ${payoff.amount} n ${payoff.emi?.n}`)
+    if (!payOffFits(payoff, tpl)) throw new Error('payOffFits disagrees')
+    await assertSucceeds(batch.commit())
+  })
+
+  it('is refused, as payOffFits says, after an instalment was edited down', async () => {
+    const { tpl, all } = await stored((copies) =>
+      copies.map((c, i) => (i === 0 ? { ...c, amount: 1000, paidBy: { alice: 1000 }, splits: { alice: 500, bob: 500 } } : c)),
+    )
+    const { batch, payoff } = payOffBatch(tpl, all)
+    if (payOffFits(payoff, tpl)) throw new Error('payOffFits disagrees')
+    await assertFails(batch.commit())
+  })
 })

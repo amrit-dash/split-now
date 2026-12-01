@@ -1,11 +1,14 @@
 import type { Cents, Expense, Group, SplitInput } from '@/types'
 import { reallocate } from './fx'
-import { nthOccurrence } from './recurrence'
+import { emiPart, nthOccurrence, planCatchUp } from './recurrence'
 import { allocate } from './splits'
 import { isDisputed, isTrashed, pendingApprovers } from './trust'
 
 export const EMI_MIN_MONTHS = 2
 export const EMI_MAX_MONTHS = 60
+
+/** A pay-off for a plan that has already ended (paid off, stopped or run its course, maybe on another phone). */
+export const EMI_ENDED = 'This EMI has already ended.'
 
 /**
  * Instalment `k` (1-based) of `total` over `months`. The remainder goes one minor unit at a time
@@ -89,4 +92,92 @@ export function scaleSplitInput(input: SplitInput | undefined, from: Cents, to: 
 export function emiLabel(e: Pick<Expense, 'emi'>): string | undefined {
   if (!e.emi) return undefined
   return e.emi.payoff ? 'EMI paid off' : `EMI ${e.emi.n} of ${e.emi.months}`
+}
+
+/** The short label on a list row ("EMI 3/12"), where the full one doesn't fit. */
+export function emiChip(e: Pick<Expense, 'emi'>): string | undefined {
+  if (!e.emi) return undefined
+  return e.emi.payoff ? 'EMI paid off' : `EMI ${e.emi.n}/${e.emi.months}`
+}
+
+export interface EmiPayOff {
+  /** Regular instalments due by today and not added yet: written first, in the same batch. */
+  occurrences: Expense[]
+  /** What's left, dated today, as the last part of the plan. */
+  payoff: Expense
+  /** The template with its schedule cleared: the plan has ended. */
+  template: Expense
+}
+
+/**
+ * "Pay off the rest now". It can't wait for the fire-and-forget catch-up, so any instalment that
+ * is due and not yet here is worked out (planCatchUp) and counted before what's left, so nothing
+ * is counted twice; one already in the list (another phone added it) is neither written again
+ * nor counted again. The pay-off has a fixed id, so two people tapping at once write one
+ * document. Null when there is nothing to pay off: no plan, no schedule (stopped or ended; the
+ * rules refuse it then), already paid off, or nothing left. Who creates it is the repo's job.
+ */
+export function planPayOff(template: Expense, all: Expense[], today: string, now = Date.now()): EmiPayOff | null {
+  const emi = template.emi
+  if (!emi || template.recurringFrom || !template.recurrence) return null
+  const progress0 = emiProgress(template, all)
+  if (progress0.paidOff || progress0.left <= 0) return null
+  const known = new Set(all.map((e) => e.id))
+  const occurrences = (planCatchUp(template, today, now)?.occurrences ?? []).filter((o) => !known.has(o.id))
+  const { added, left, paidOff } = emiProgress(template, [...all, ...occurrences])
+  if (paidOff || left <= 0) return null
+  const { recurrence: _r, receiptUrl: _u, receiptPath: _p, photos: _ph, ...rest } = template
+  const base: Expense = { ...rest, id: `${template.id}_payoff`, date: today, recurringFrom: template.id, createdAt: now, updatedAt: now }
+  const payoff = emiPart(template, base, left, { total: emi.total, months: emi.months, n: added + 1, payoff: true })
+  return { occurrences, payoff, template: { ...template, recurrence: undefined } }
+}
+
+export type EmiCardState = 'running' | 'stopped' | 'paidOff' | 'done'
+
+export interface EmiCardText {
+  state: EmiCardState
+  title: string
+  /** Progress under the title, on a running plan only. */
+  detail?: string
+  /** Whether to offer Pay off the rest now (the rules would refuse it otherwise). */
+  canPayOff: boolean
+}
+
+/**
+ * What the template's EMI card says. Pay off the rest now is offered only while the plan runs,
+ * isn't in the trash, has something left and isn't waiting for its OK or flagged (the rules
+ * refuse a pay-off then, as they refuse the catch-up).
+ */
+export function emiCard(
+  template: Expense,
+  all: Expense[],
+  members: Group['members'] | undefined,
+  money: (c: Cents) => string,
+  date: (iso: string) => string,
+): EmiCardText {
+  const emi = template.emi
+  if (!emi) return { state: 'done', title: '', canPayOff: false }
+  const { added, left, paidOff } = emiProgress(template, all)
+  const of = `${added} of ${emi.months}`
+  if (paidOff) return { state: 'paidOff', title: `Paid off · ${of}`, canPayOff: false }
+  if (left <= 0) return { state: 'done', title: `Done · ${of}`, canPayOff: false }
+  if (!template.recurrence) return { state: 'stopped', title: `Stopped · ${of} added`, canPayOff: false }
+  return {
+    state: 'running',
+    title: `EMI · ${money(emiInstalment(emi.total, emi.months, emi.months))} a month`,
+    detail: `${of} added · ${money(left)} left · next on ${date(template.recurrence.nextDate)}`,
+    canPayOff: !isTrashed(template) && !emiCatchUpBlocked(template, all, members),
+  }
+}
+
+/**
+ * The bound firestore.rules puts on a pay-off (newCopyOk): part of the template's plan, after
+ * instalment 1, and at most what's left after n - 1 instalments of at least floor(total / months).
+ * It fails when an instalment was edited down (the honest "left" is then more than the bound).
+ */
+export function payOffFits(payoff: Pick<Expense, 'amount' | 'emi'>, template: Pick<Expense, 'emi'>): boolean {
+  const p = payoff.emi
+  const t = template.emi
+  if (!p?.payoff || !t || p.total !== t.total || p.months !== t.months || p.n < 2) return false
+  return payoff.amount > 0 && payoff.amount + (p.n - 1) * Math.floor(t.total / t.months) <= t.total
 }

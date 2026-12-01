@@ -25,7 +25,8 @@ import {
   type NewActivity,
 } from '@/lib/activity'
 import { editAutoApproved } from '@/lib/approval'
-import { prepareExpenseSave, prepareImportedSettlement, prepareOccurrence } from '@/lib/trust'
+import { prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff } from '@/lib/trust'
+import { EMI_ENDED, payOffFits } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -1077,6 +1078,26 @@ export function createLocalRepo(): Repo {
       for (const o of occurrences) state.expenses[o.id] = prepareOccurrence(o, state.groups[o.groupId] ?? {})
       state.expenses[template.id] = { ...current, recurrence: template.recurrence }
       if (occurrences.length) touch(template.groupId)
+      commit()
+    },
+
+    async payOffEmi(template, occurrences, payoff) {
+      const context = `Paying off “${template.description}”`
+      if (inTrash(template.groupId, context)) return
+      const current = state.expenses[template.id]
+      if (!current || current.deletedAt || !current.recurrence) throw new Error(EMI_ENDED)
+      const next = preparePayOff(payoff, actor())
+      // The checks firestore.rules makes: one pay-off per plan, within what's left of the total.
+      if (state.expenses[next.id]) throw new Error(EMI_ENDED)
+      if (!payOffFits(next, current)) return refuse(context, 'The pay-off is more than what is left of this EMI')
+      const g = state.groups[template.groupId] ?? {}
+      for (const o of occurrences) if (!state.expenses[o.id]) state.expenses[o.id] = prepareOccurrence(o, g)
+      state.expenses[next.id] = next
+      const { recurrence: _r, ...ended } = current
+      state.expenses[template.id] = { ...ended, updatedAt: Date.now(), updatedBy: actor() }
+      unarchiveFor(template.groupId, expenseMemberIds(next))
+      log(template.groupId, expenseSaveActivity(undefined, next, ctx(template.groupId, next)))
+      touch(template.groupId)
       commit()
     },
 

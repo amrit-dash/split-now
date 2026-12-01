@@ -23,6 +23,7 @@ import {
   pendingApprovers,
   prepareExpenseSave,
   prepareOccurrence,
+  preparePayOff,
   prepareSettlementSave,
   thresholdOf,
   trashedItems,
@@ -396,6 +397,32 @@ describe('EMI approval is judged on the total', () => {
   it('an instalment copy never needs its own OK', () => {
     const copy = { ...emiTpl({ amount: 60000, paidBy: { a: 60000 }, splits: { a: 30000, b: 30000 } }), recurringFrom: 'e', recurrence: undefined }
     expect(prepareOccurrence({ ...copy, emi: { total: 120000, months: 12, n: 2 } }, g50).requiresApproval).toBeUndefined()
+  })
+  it("a pay-off is a new expense by whoever taps it, with no OK of its own and nothing of the template's trust or photos", () => {
+    const tpl = emiTpl({
+      requiresApproval: true,
+      approvals: { ub: true },
+      dispute: { ub: { byUid: 'ub', memberId: 'b', reason: 'x', at: 1 } },
+      updatedBy: 'ub',
+      receiptUrl: 'https://x/r.jpg',
+      receiptPath: 'receipts/g/r.jpg',
+      photos: [{ path: 'receipts/g/p.jpg', at: 1 }],
+      deletedAt: 3,
+      deletedBy: 'ub',
+    })
+    const payoff = {
+      ...tpl,
+      id: 'e_payoff',
+      recurringFrom: 'e',
+      recurrence: undefined,
+      amount: 110000,
+      emi: { total: 120000, months: 12, n: 2, payoff: true as const },
+    }
+    const out = preparePayOff(payoff, 'uc')
+    expect(out.createdBy).toBe('uc')
+    for (const k of ['requiresApproval', 'approvals', 'dispute', 'updatedBy', 'receiptUrl', 'receiptPath', 'photos', 'deletedAt', 'deletedBy', 'recurrence'])
+      expect(out).not.toHaveProperty(k)
+    expect(out.emi).toEqual({ total: 120000, months: 12, n: 2, payoff: true })
   })
   it('changing the total or the months resets approvals, as any money edit', () => {
     const prev = emiTpl({ requiresApproval: true, approvals: { ub: true } })

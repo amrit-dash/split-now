@@ -312,6 +312,18 @@ export function prepareOccurrence(o: Expense, g: ApprovalPolicy): Expense {
 }
 
 /**
+ * An EMI's pay-off ("Pay off the rest now", planPayOff in src/lib/emi.ts) as written: an ordinary
+ * create by whoever taps it (their createdBy), carrying none of the template's trust fields, editor,
+ * schedule or photos, and never its own OK (it inherits the approved plan; the rules refuse
+ * approvals, flags or trash fields on a create and an editor on a new expense).
+ */
+export function preparePayOff(o: Expense, uid: string): Expense {
+  const { recurrence: _s, ...rest } = prepareOccurrence(o, {})
+  const { requiresApproval: _r, ...out } = rest
+  return { ...out, createdBy: uid }
+}
+
+/**
  * Groups someone else moved to Recently deleted that are still restorable, newest first: the
  * Inbox shows them with Restore, so a group deleted under you is never just gone.
  */
