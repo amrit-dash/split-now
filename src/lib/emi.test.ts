@@ -18,6 +18,7 @@ import {
   emiProgress,
   emiRestoreRefusal,
   emiUntil,
+  shareText,
   payOffDraft,
   payOffFits,
   payOffRefusal,
@@ -407,6 +408,13 @@ describe('approval labels', () => {
     expect(approvalRowTitle(tpl, 'INR')).toBe('iPhone 17')
     expect(approvalRowTitle(copy(2), 'INR')).toMatch(/^iPhone 17 · .*5,000/)
     expect(approvalRowTitle({ ...tpl, emi: undefined }, 'INR')).toMatch(/^iPhone 17 · .*5,000/)
+  })
+
+  it('says my share is monthly on an EMI plan’s Inbox row', () => {
+    expect(shareText(tpl, 166667, 'INR')).toMatch(/^.*1,666\.67 a month$/)
+    expect(shareText(tpl, 250000, 'INR')).toMatch(/^.*2,500 a month$/)
+    expect(shareText(copy(2), 250000, 'INR')).toMatch(/^.*2,500\.00$/)
+    expect(shareText({ ...tpl, emi: undefined }, 250000, 'INR')).not.toMatch(/a month/)
   })
 
   it('names the monthly share on an EMI plan’s Approve button', () => {

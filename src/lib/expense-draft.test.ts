@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Capture, Expense, Group } from '@/types'
 import { descriptionHistory } from './recents'
+import { expenseEditPatch } from './trust'
 import { rememberMerchant, EMPTY_MEMORY } from './merchants'
 import {
   draftIconFields,
@@ -39,6 +40,7 @@ import {
   emiPlanNote,
   splitPreview,
   emiPayersKept,
+  emiSeedPayers,
   entryModes,
   emiCurrencyNote,
   emiMonthsPick,
@@ -940,6 +942,35 @@ describe('EMI', () => {
     // Scaled back up from the instalment, so close to what was typed and always adding up to the total.
     expect(Object.values(back.payers).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(6000000)
     expect(validate(back, { ...two, today: '2026-10-08' })).toEqual({})
+  })
+
+  it('reopens several payers exactly as typed towards the total (stored in the split input)', () => {
+    const { expense: e } = toExpense(emiDraft({ multiPay: true, payers: { me: 4000000, p: 2000000 } }), two)
+    expect(e.paidBy).toEqual({ me: 333333, p: 166667 })
+    expect(e.splitInput).toEqual({ selected: ['me', 'p'], payers: { me: 4000000, p: 2000000 } })
+    const back = seed({ existing: e })
+    expect(back.payers).toEqual({ me: 4000000, p: 2000000 })
+    // Saved again untouched: the same document, payers and all.
+    const { expense: again } = toExpense(back, { ...two, existing: e })
+    expect(again.paidBy).toEqual(e.paidBy)
+    expect(again.splitInput).toEqual(e.splitInput)
+    // Changed to one payer: the plan's payers go.
+    const { expense: one } = toExpense({ ...back, multiPay: false, payers: {}, payer: 'p' }, { ...two, existing: e })
+    expect(one.paidBy).toEqual({ p: 500000 })
+    expect(one.splitInput.payers).toBeUndefined()
+    // The edit writes the input as one field, so the payers change with it.
+    expect(expenseEditPatch(e, one).set.splitInput).toEqual({ selected: ['me', 'p'] })
+  })
+
+  it('falls back to scaling instalment 1’s payers when the stored ones no longer fit', () => {
+    const { expense: e } = toExpense(emiDraft({ multiPay: true, payers: { me: 4000000, p: 2000000 } }), two)
+    // An older plan without them, or ones that don't add up to the total or name other people.
+    const stale: Array<Record<string, number> | undefined> = [undefined, { me: 4000000, p: 1999999 }, { me: 4000000, r: 2000000 }]
+    for (const payers of stale) expect(emiSeedPayers({ ...e, splitInput: { ...e.splitInput, payers } })).toEqual({ me: 3999996, p: 2000004 })
+    // A single payer is never stored: there's nothing to round.
+    expect(toExpense(emiDraft(), two).expense.splitInput.payers).toBeUndefined()
+    // Not an EMI: never stored.
+    expect(toExpense(emiDraft({ repeat: 'never', multiPay: true, payers: { me: 4000000, p: 2000000 } }), two).expense.splitInput.payers).toBeUndefined()
   })
 
   it('keeps several payers exactly as stored when they weren’t touched', () => {

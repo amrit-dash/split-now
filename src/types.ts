@@ -198,6 +198,11 @@ export interface SplitInput {
   adjust?: Record<MemberId, Cents>
   /** receipt line items */
   items?: ReceiptItem[]
+  /**
+   * EMI only: what each person paid towards the total, when several paid. The template's paidBy is
+   * instalment 1, so this is what the form shows again when the plan is reopened (no rounding back up).
+   */
+  payers?: Record<MemberId, Cents>
 }
 
 export type Category =

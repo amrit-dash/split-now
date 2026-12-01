@@ -1,5 +1,5 @@
 import type { Expense, MemberId, Recurrence, RecurrenceFreq, SplitInput } from '@/types'
-import { emiInstalment, emiProgress, scaleSplitInput } from './emi'
+import { emiInstalment, emiProgress, scaleSplitInput, withoutPayers } from './emi'
 import { reallocate } from './fx'
 import { computeSplits, SplitError } from './splits'
 
@@ -180,7 +180,9 @@ function emiCopy(template: Expense, copy: Expense, order?: MemberId[]): Expense 
  */
 export function emiPart(template: Expense, copy: Expense, amount: number, emi: NonNullable<Expense['emi']>, order?: MemberId[]): Expense {
   const total = template.emi?.total ?? template.amount
-  const splitInput = scaleSplitInput(template.splitInput, total, amount) ?? template.splitInput
+  // The plan's payers in total units (SplitInput.payers) only seed the template's form: a part's
+  // own paidBy says who paid it, so it doesn't carry them.
+  const splitInput = withoutPayers(scaleSplitInput(template.splitInput, total, amount) ?? template.splitInput)
   const out: Expense = { ...copy, amount, splitInput, emi }
   if (amount !== template.amount) out.paidBy = reallocate(template.paidBy, amount)
   try {

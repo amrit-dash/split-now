@@ -335,6 +335,13 @@ describe('EMI catch-up', () => {
     expect(planCatchUp(t, '2027-06-01', 5)!.occurrences[0].amount).toBe(333)
   })
 
+  it('a copy doesn’t carry the plan’s payers in total units: its own paidBy says who paid it', () => {
+    const t: Expense = { ...emiTpl, paidBy: { a: 200, b: 134 }, splitInput: { exact: { a: 600, b: 400 }, payers: { a: 600, b: 400 } } }
+    const o = makeOccurrence(t, '2027-02-05')
+    expect(o.splitInput).toEqual({ exact: { a: 200, b: 133 } })
+    expect(sum(o.paidBy)).toBe(o.amount)
+  })
+
   it('emiCapToLeft doesn’t count a copy another phone already added twice', () => {
     const copies = planCatchUp(emiTpl, '2027-06-01', 5)!.occurrences
     // Both copies already in the list (another phone wrote them): rewriting them changes nothing.

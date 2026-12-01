@@ -5,7 +5,7 @@ import { cleanSvg } from '../../shared/svg-icon'
 import { cleanIconImage } from '../../shared/icon-ai'
 import { CURRENCIES, formatEmiMoney, formatMoney, fromHundredths, minorDigits } from './money'
 import { convertExpense, reallocate, toOriginal, type FxRate } from './fx'
-import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiProgress, emiUntil, scaleSplitInput } from './emi'
+import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiProgress, emiUntil, scaleSplitInput, withoutPayers } from './emi'
 import { formatDate } from './locale'
 import { computeSplits, SplitError } from './splits'
 import type { ParsedReceipt } from './ocr-parse'
@@ -237,12 +237,14 @@ export function initialDraft(a: SeedArgs): Draft {
   const cur = src ? (src.original?.currency ?? group.currency) : (q?.currency ?? capture?.currency ?? a.lastCurrency ?? group.currency)
   // Money received keeps its receiver in `splits`: that's who the form shows under "Received by".
   const handled = src ? handlersOf(src) : {}
-  // An EMI template is edited as its plan: the form shows the total, so who paid is scaled up to it.
+  // An EMI template is edited as its plan: the form shows the total, so who paid is what was typed
+  // towards it (emiSeedPayers).
   const plan = existing?.emi && !existing.recurringFrom ? existing.emi : undefined
-  const paidBy = src ? (src.original ? toOriginal(handled, src.original) : plan ? reallocate(handled, plan.total) : handled) : {}
-  // "Add again" of an EMI template is one instalment, but its stored split input is in total units.
+  const paidBy = src ? (src.original ? toOriginal(handled, src.original) : plan ? emiSeedPayers(existing!) : handled) : {}
+  // "Add again" of an EMI template is one instalment, but its stored split input is in total units
+  // (and its payers in total units are the plan's, not the one-off's).
   const againPlan = !existing && src?.emi && !src.recurringFrom ? src.emi : undefined
-  const srcInput = againPlan ? scaleSplitInput(src?.splitInput, againPlan.total, src?.amount ?? 0) : src?.splitInput
+  const srcInput = againPlan ? withoutPayers(scaleSplitInput(src?.splitInput, againPlan.total, src?.amount ?? 0)) : src?.splitInput
   const payerIds = Object.keys(paidBy)
   const multiPay = payerIds.length > 1
   const description = src?.description ?? q?.description ?? capture?.merchant ?? ''
@@ -858,7 +860,10 @@ export function toExpense(draft: Draft, ctx: SaveCtx): { expense: Expense; remem
     money = c
     original = { currency: d.cur, amount: d.amount, rate: d.fx.rate, rateDate: d.fx.date, source: d.fx.source }
   }
-  const splitInput = personal ? { selected: [me] } : toSplitInput(d.split, d.splitType)
+  // An EMI plan paid by several people keeps what each paid towards the total, so reopening it shows
+  // exactly that (paidBy holds instalment 1, which can't be scaled back up without rounding).
+  const typed = personal ? { selected: [me] } : toSplitInput(d.split, d.splitType)
+  const splitInput: SplitInput = plan && !received && Object.keys(paidBy).length > 1 ? { ...typed, payers: { ...paidBy } } : typed
   const expense: Expense = {
     id: existing?.id ?? uid('e_'),
     groupId: group.id,
@@ -896,13 +901,31 @@ export function toExpense(draft: Draft, ctx: SaveCtx): { expense: Expense; remem
 }
 
 /**
+ * Who paid what towards an EMI template's total, as the form shows it: the amounts typed (the split
+ * input's `payers`) while they still match who paid instalment 1 and add up to the total, else
+ * instalment 1's payers scaled up (a plan saved before `payers` existed, or one changed elsewhere).
+ */
+export function emiSeedPayers(e: Expense): Record<MemberId, Cents> {
+  const paid = handlersOf(e)
+  const total = e.emi?.total ?? e.amount
+  const typed = e.splitInput?.payers
+  const ids = Object.keys(paid)
+  const fits =
+    !!typed &&
+    Object.keys(typed).length === ids.length &&
+    ids.every((id) => typeof typed[id] === 'number' && typed[id] > 0) &&
+    Object.values(typed).reduce((a, b) => a + b, 0) === total
+  return fits ? { ...typed } : reallocate(paid, total)
+}
+
+/**
  * Whether an EMI template's saved payers stay exactly as stored: the form opened it with them
  * scaled up to the total (initialDraft), and the draft still has those very amounts, for the same
  * instalment. Scaling back down would otherwise round again and could move a paisa between payers.
  */
 export function emiPayersKept(existing: Expense | undefined, draftPaidBy: Record<MemberId, Cents>, amount: Cents): boolean {
   if (!existing?.emi || existing.recurringFrom || isReceived(existing) || existing.amount !== amount) return false
-  const seeded = reallocate(handlersOf(existing), existing.emi.total)
+  const seeded = emiSeedPayers(existing)
   const ids = Object.keys(seeded)
   return ids.length === Object.keys(draftPaidBy).length && ids.every((id) => draftPaidBy[id] === seeded[id])
 }

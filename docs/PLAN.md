@@ -388,7 +388,7 @@ groups/{groupId}/expenses/{expenseId}
   paidBy:  { [memberId]: minor } (≤ 60 keys, member ids only)   ← sums to amount
   splits:  { [memberId]: minor } (≤ 60 keys, member ids only)   ← sums to amount
   splitType: equal|exact|percent|shares|adjust|itemized
-  splitInput: raw user input for re-editing (selected, exact, percent, shares, adjust, items)
+  splitInput: raw user input for re-editing (selected, exact, percent, shares, adjust, items; on an EMI template paid by several people, payers: what each paid towards the total, not on its copies; the rules don't look inside splitInput)
   receiptUrl? (https, ≤ 1024), receiptPath? (receipts/<groupId>/<file>) ← the scanned receipt (a new scan replaces it)
   photos?: [{ path (receipts/<groupId>/<file>), url? (https ≤ 1024), at }] (≤ 4)   ← attached photos (8.3.0), added and removed one by one
   createdBy, createdAt, updatedAt

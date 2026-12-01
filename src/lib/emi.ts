@@ -93,6 +93,13 @@ export function scaleSplitInput(input: SplitInput | undefined, from: Cents, to: 
   return out
 }
 
+/** A split input without the EMI plan's payers (a copy, a pay-off or a one-off made from the plan). */
+export function withoutPayers<T extends SplitInput | undefined>(input: T): T {
+  if (!input?.payers) return input
+  const { payers: _p, ...rest } = input
+  return rest as T
+}
+
 /**
  * What an approver is agreeing to on an EMI plan (the template): the whole plan, since that is what
  * the approval threshold judges ("EMI · ₹60,000 over 12 months"). Nothing for an instalment.
@@ -110,9 +117,14 @@ export function approvalRowTitle(e: Pick<Expense, 'description' | 'amount' | 'em
   return e.emi && !e.recurringFrom ? e.description : `${e.description} · ${formatMoney(e.amount, currency)}`
 }
 
+/** My share of an expense waiting for my OK, as its approval row and button say it: monthly on an EMI plan. */
+export function shareText(e: Pick<Expense, 'emi' | 'recurringFrom'>, share: Cents, currency: string): string {
+  return e.emi && !e.recurringFrom ? `${formatEmiMoney(share, currency)} a month` : formatMoney(share, currency)
+}
+
 /** The Approve button on an expense waiting for my OK: my share, and for an EMI plan that it's monthly. */
 export function approveLabel(e: Pick<Expense, 'emi' | 'recurringFrom'>, share: Cents, currency: string): string {
-  return e.emi && !e.recurringFrom ? `Approve ${formatEmiMoney(share, currency)} a month` : `Approve ${formatMoney(share, currency)} share`
+  return e.emi && !e.recurringFrom ? `Approve ${shareText(e, share, currency)}` : `Approve ${shareText(e, share, currency)} share`
 }
 
 export const EMI_RESTORE_CHANGED = 'This instalment belongs to the plan before it was changed, so it can’t come back'

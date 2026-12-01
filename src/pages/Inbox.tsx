@@ -48,7 +48,7 @@ import { todayISO, uid } from '@/lib/id'
 import { formatDate } from '@/lib/locale'
 import { rateDayNote } from '@/lib/trip-rate'
 import { formatMoney } from '@/lib/money'
-import { approvalRowTitle, emiApprovalLine } from '@/lib/emi'
+import { approvalRowTitle, emiApprovalLine, shareText } from '@/lib/emi'
 import type { AllPrefs } from '@/lib/push'
 import { buildExpense } from '@/lib/statement'
 import { PageHeader, Segmented } from '@/components/Misc'
@@ -487,7 +487,7 @@ function ApprovalRow({ e, d }: { e: Expense; d: GroupData }) {
           {plan && <span className="block text-xs font-semibold text-brand-700 dark:text-brand-300">{plan}</span>}
           <span className="text-muted block truncate text-xs">
             <span aria-hidden>{d.group.emoji} </span>
-            {d.group.name} · added by {by} · your share {formatMoney(d.me ? (e.splits[d.me] ?? 0) : 0, d.group.currency)}
+            {d.group.name} · added by {by} · your share {shareText(e, d.me ? (e.splits[d.me] ?? 0) : 0, d.group.currency)}
           </span>
         </span>
       </Link>
