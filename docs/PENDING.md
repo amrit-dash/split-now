@@ -5,9 +5,9 @@ remove an item when its release merges, and add anything left half-done.
 
 ## Next batch
 
-## Batch EMI (branch batch/emi)
+## EMI follow-ups (shipped in 10.0.0)
 
-Built: the `emi` field and rules (with the `emi` flag), `src/lib/emi.ts` (instalments, progress, pay-off, card text), catch-up for EMI copies, the expense form (EMI as its own choice at the top, Total, Months chips, the plan line and bar), the EMI card on the expense with Pay off the rest now and Stop, the `EMI 3/12` chip on list rows, a demo phone on EMI in the flat, Help sections `emi` (with its scene) and `how-emi-works` (the phone picture), both hidden while the `emi` flag is off, `e2e/emi.spec.ts`. What's new is written at release.
+Built: the `emi` field and rules (with the `emi` flag), `src/lib/emi.ts` (instalments, progress, pay-off, card text), catch-up for EMI copies, the expense form (EMI as its own choice at the top, Total, Months chips, the plan line and bar), the EMI card on the expense with Pay off the rest now and Stop, the `EMI 3/12` chip on list rows, a demo phone on EMI in the flat, Help sections `emi` (with its scene) and `how-emi-works` (the phone picture), both hidden while the `emi` flag is off, `e2e/emi.spec.ts`.
 
 Open follow-ups:
 
