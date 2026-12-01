@@ -790,31 +790,51 @@ service cloud.firestore {
             && d.emi.n is int && d.emi.n >= 1 && d.emi.n <= d.emi.months + 1
             // the pay-off ("Pay off the rest now") is one per plan: its id is <templateId>_payoff
             && (!('payoff' in d.emi) || (d.emi.payoff == true
-                && d.get('recurringFrom', null) is string && expenseId == d.recurringFrom + '_payoff')));
+                && d.get('recurringFrom', null) is string && expenseId == d.recurringFrom + '_payoff'))
+            // The plan itself (the template) is instalment 1 and never less than its own amount,
+            // since approval is judged on the total: a tiny total can't wave a big amount through.
+            // It starts out repeating (Stop and the pay-off clear `recurrence` later).
+            && (d.get('recurringFrom', null) is string || (d.emi.n == 1 && d.emi.total >= d.amount
+                && (request.method != 'create' || d.get('recurrence', null) != null))));
         }
         function isPayoff(d) {
           return 'emi' in d && d.emi.get('payoff', false) == true;
         }
+        // An EMI instalment or pay-off skips its own approval (approvalFlagOk), so it must really
+        // belong to an EMI plan: the same total and months as the template, and a template that
+        // isn't still waiting for its OK (the app waits for every OK; this is the floor).
+        function emiPlanOk(d, tpl) {
+          return 'emi' in tpl && tpl.emi is map
+            && d.emi.total == tpl.emi.total && d.emi.months == tpl.emi.months
+            && (tpl.get('requiresApproval', false) != true || tpl.get('approvals', {}).size() > 0);
+        }
         // A new copy of a repeating expense (anyone's catch-up, the template's author included).
         // A phone with old data still sees a stopped or paid-off template as repeating, so the
-        // template must still repeat now, an instalment can't go past the plan's last one, and a
-        // plan still waiting for its OK gets no instalments (the app waits for every OK; this is
-        // the floor). The pay-off is an ordinary create by whoever taps it: its plan must exist,
-        // and the same batch clears the template's schedule (get() reads the state before it).
+        // template must still repeat now. An EMI instalment is <templateId>_<date> on either
+        // authoring path, numbered 2…months, and at most one minor unit over total / months
+        // (instalments differ only by the odd paisa; written without division). The pay-off is an
+        // ordinary create by whoever taps it: at most the whole total, after instalment 1, and the
+        // same batch clears the template's schedule (get() reads the state before the batch).
         function newCopyOk(d) {
           let tpl = get(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data;
-          return isPayoff(d)
-            || (tpl.get('recurrence', null) != null
-                && (!('emi' in d) || (d.emi.n <= d.emi.months
-                    && (tpl.get('requiresApproval', false) != true || tpl.get('approvals', {}).size() > 0))));
+          return !('emi' in d)
+            ? tpl.get('recurrence', null) != null
+            : emiPlanOk(d, tpl) && d.emi.n >= 2
+              && (isPayoff(d)
+                ? d.amount <= tpl.emi.total
+                : (tpl.get('recurrence', null) != null
+                    && d.date is string && expenseId == d.recurringFrom + '_' + d.date
+                    && d.emi.n <= d.emi.months
+                    && d.amount * tpl.emi.months <= tpl.emi.total + tpl.emi.months));
         }
         function copyRulesOk(d) {
           return request.method != 'create' || !(d.get('recurringFrom', null) is string) || newCopyOk(d);
         }
         // What an approval threshold is judged on: an EMI plan (the template) by its total, since
-        // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount).
+        // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount);
+        // validEmi keeps that total at least the template's own amount.
         function approvalAmountOf(d) {
-          return 'emi' in d && !('recurringFrom' in d) ? d.emi.total : d.amount;
+          return 'emi' in d && !(d.get('recurringFrom', null) is string) ? d.emi.total : d.amount;
         }
 
         // Optional foreign-currency original (amount in its own minor units, locked FX rate).
@@ -892,7 +912,7 @@ service cloud.firestore {
         // its total. A new EMI instalment or pay-off inherits the plan's OK instead of asking again.
         function approvalFlagOk() {
           let d = request.resource.data;
-          return (request.method == 'create' && 'emi' in d && 'recurringFrom' in d)
+          return (request.method == 'create' && 'emi' in d && d.get('recurringFrom', null) is string)
             || !(approvalNeeded(groupDoc(groupId).data, approvalAmountOf(d))
                  && (request.method == 'create' || approvalAmountOf(d) != approvalAmountOf(resource.data)))
             || d.get('requiresApproval', false) == true;

@@ -387,6 +387,92 @@ describe('EMI', () => {
     // and a phone with old data can't add the next instalment afterwards
     await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-04-05'), copyOf(4, '2026-04-05')))
   })
+
+  describe('approval cannot be dodged with an EMI-shaped expense', () => {
+    // 10,000,000 is far above the AUD threshold (10000)
+    const huge = { amount: 10000000, paidBy: { alice: 10000000 }, splits: { alice: 5000000, p_bob: 5000000 } }
+    beforeEach(() => withGroup({ requireApproval: true }))
+
+    it('a plan is never smaller than its own amount, is instalment 1 and starts out repeating', async () => {
+      const fs = db('alice')
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/t1'), { ...tpl, ...huge, id: 't1', emi: { total: 1, months: 2, n: 1 } }))
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/t2'), { ...tpl, ...huge, id: 't2', recurringFrom: null, emi: { total: 1, months: 2, n: 1 } }))
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/t3'), { ...tpl, id: 't3', emi: { total: 60000, months: 12, n: 2 }, requiresApproval: true }))
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/t4'), { ...noRecurrence, id: 't4', requiresApproval: true }))
+    })
+
+    it('an edit cannot shrink the total under the amount to drop the mark', async () => {
+      await seed({ ...tpl, requiresApproval: true })
+      await assertFails(
+        updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { emi: { total: 1, months: 12, n: 1 }, requiresApproval: deleteField(), updatedBy: 'alice' }),
+      )
+      await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { ...huge, emi: { total: 1, months: 12, n: 1 }, updatedBy: 'alice' }))
+      // a stopped plan's template can still be edited, and the pay-off batch clears its schedule
+      await assertSucceeds(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { recurrence: deleteField(), description: 'Phone 17', updatedBy: 'alice' }))
+      await assertSucceeds(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { notes: 'Bank EMI', updatedBy: 'alice' }))
+    })
+
+    it('an instalment must belong to an approved EMI plan with the same total and months', async () => {
+      const { emi: _e, ...rent } = tpl
+      await seed({ ...rent, id: 'r1' }, 'r1')
+      // an ordinary repeat can't be turned into "instalments" that skip approval
+      await assertFails(
+        setDoc(doc(db('alice'), 'groups/g1/expenses/r1_2026-02-05'), {
+          ...rent,
+          ...huge,
+          id: 'r1_2026-02-05',
+          date: '2026-02-05',
+          recurringFrom: 'r1',
+          emi: { total: 1, months: 2, n: 2 },
+        }),
+      )
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05', { emi: { total: 120000, months: 12, n: 2 } })))
+      await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05', { emi: { total: 60000, months: 6, n: 2 } })))
+      await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(1, '2026-02-05')))
+    })
+
+    it('an instalment is at most one minor unit over total / months, by its author or anyone', async () => {
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      for (const uid of ['alice', 'bob']) {
+        await assertFails(setDoc(doc(db(uid), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05', huge)))
+        await assertFails(setDoc(doc(db(uid), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05', { amount: 5002 })))
+      }
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05', { amount: 5001 })))
+    })
+
+    it('an instalment’s id is <templateId>_<date>, by its author too', async () => {
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_extra'), { ...copyOf(2, '2026-02-05'), id: 'e1_extra' }))
+      await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-06'), copyOf(2, '2026-02-05')))
+    })
+
+    it('a pay-off needs an approved EMI plan, comes after instalment 1 and is at most the total', async () => {
+      const payoff = (extra: Record<string, unknown> = {}) => ({
+        ...copyOf(4, '2026-03-20'),
+        id: 'e1_payoff',
+        amount: 45000,
+        createdBy: 'bob',
+        emi: { total: 60000, months: 12, n: 4, payoff: true },
+        ...extra,
+      })
+      const write = (data: Record<string, unknown>) => setDoc(doc(db('bob'), 'groups/g1/expenses/e1_payoff'), data)
+      // still waiting for its OK
+      await seed({ ...tpl, requiresApproval: true })
+      await assertFails(write(payoff()))
+      // not an EMI at all
+      const { emi: _e, ...rent } = tpl
+      await seed({ ...rent, ...huge })
+      await assertFails(write(payoff()))
+      await assertFails(write(payoff({ ...huge, emi: { total: 10000000, months: 12, n: 4, payoff: true } })))
+      // an approved plan: more than the total, a different plan, or n 1 are refused
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      await assertFails(write(payoff({ amount: 60001 })))
+      await assertFails(write(payoff({ emi: { total: 120000, months: 12, n: 4, payoff: true } })))
+      await assertFails(write(payoff({ emi: { total: 60000, months: 12, n: 1, payoff: true } })))
+      await assertSucceeds(write(payoff({ amount: 60000 })))
+    })
+  })
 })
 
 describe('users', () => {
