@@ -542,7 +542,7 @@ export function selectSplits(d: Draft, order: MemberId[], me: MemberId, personal
   }
 }
 
-export type ErrorKey = 'amount' | 'description' | 'payers' | 'split' | 'fx' | 'until' | 'months' | 'date' | 'cur'
+export type ErrorKey = 'amount' | 'description' | 'payers' | 'split' | 'fx' | 'until' | 'months' | 'date' | 'cur' | 'repeat'
 export type Errors = Partial<Record<ErrorKey, string>>
 
 export interface DraftCtx {
@@ -552,6 +552,14 @@ export interface DraftCtx {
   personal: boolean
   /** today's local date (an EMI can't start later); defaults to the real one */
   today?: string
+  /** the expense being edited */
+  existing?: Expense
+  /**
+   * The group's expenses, so an EMI's plan stays fixed once a second instalment exists and a
+   * repeat with copies isn't turned into an EMI. Left out, an edited template counts as having
+   * copies (fail closed).
+   */
+  all?: Expense[]
 }
 
 /** An EMI's months as a whole number from 2 to 60, else undefined. */
@@ -567,8 +575,28 @@ export function emiMonths(d: Pick<Draft, 'months'>): number | undefined {
  */
 export function emiLocked(existing?: Expense, all?: Expense[]): boolean {
   if (!existing?.emi || existing.recurringFrom) return false
-  return emiInstalments(existing, all ?? []).length > 1
+  return !all || emiInstalments(existing, all).length > 1
 }
+
+/**
+ * A repeating expense (not an EMI) that already has live copies: those copies sit on the dates an
+ * EMI's instalments would take, at the full amount, so it can't become an EMI.
+ */
+export function repeatHasCopies(existing?: Expense, all?: Expense[]): boolean {
+  if (!existing || existing.emi || existing.recurringFrom) return false
+  if (!all) return !!existing.recurrence
+  return emiInstalments(existing, all).length > 1
+}
+
+/** A locked plan's fixed fields (total, months, start date) put back over whatever the draft says. */
+function lockedDraft(d: Draft, ctx: DraftCtx): Draft {
+  const e = ctx.existing
+  if (!e?.emi || !emiLocked(e, ctx.all)) return d
+  return { ...d, amount: e.emi.total, months: String(e.emi.months), date: e.date }
+}
+
+const EMI_STAYS = 'An EMI can’t change to another repeat. Stop it instead'
+const EMI_HAS_COPIES = 'This repeat already has copies. Add the EMI as a new expense'
 
 /** "₹5,000 a month · 12 instalments · last on 5 Nov 2027", with the paise note when the total doesn't divide evenly. */
 export function emiSummary(d: Draft, currency: string): string | undefined {
@@ -581,13 +609,18 @@ export function emiSummary(d: Draft, currency: string): string | undefined {
 }
 
 /** Everything that stops a save, keyed by the field to point at. Empty when the draft is good. */
-export function validate(d: Draft, ctx: DraftCtx): Errors {
+export function validate(draft: Draft, ctx: DraftCtx): Errors {
   const errors: Errors = {}
+  const locked = emiLocked(ctx.existing, ctx.all)
+  // The plan's own fields can't be changed while it's locked, so they're judged as stored.
+  const d = lockedDraft(draft, ctx)
+  if (locked && d.repeat !== 'emi') errors.repeat = EMI_STAYS
+  if (d.repeat === 'emi' && repeatHasCopies(ctx.existing, ctx.all)) errors.repeat = EMI_HAS_COPIES
   if (!validAmount(d)) errors.amount = 'Enter an amount'
   if (!descriptionOf(d)) errors.description = 'Add a description'
   const emi = d.repeat === 'emi'
   if (!emi && d.repeat !== 'never' && d.until && d.until < d.date) errors.until = 'The repeat end date is before the expense date'
-  if (emi) {
+  if (emi && !locked) {
     const months = emiMonths(d)
     if (!months) errors.months = `Between ${EMI_MIN_MONTHS} and ${EMI_MAX_MONTHS} months`
     if (d.date > (ctx.today ?? todayISO())) errors.date = 'An EMI starts today or earlier'
@@ -613,9 +646,6 @@ export function validate(d: Draft, ctx: DraftCtx): Errors {
 }
 
 export interface SaveCtx extends DraftCtx {
-  existing?: Expense
-  /** the group's expenses, so an EMI template's plan stays fixed once a second instalment exists (emiLocked) */
-  all?: Expense[]
   /** the signed-in user's uid */
   userUid: string
   now: number
@@ -628,8 +658,13 @@ const EMI_CURRENCY = 'An EMI is in the group’s currency'
  * (balances only ever see group-currency amounts) and keeps the typed amount in `original`.
  * Assumes `validate()` passed; throws otherwise.
  */
-export function toExpense(d: Draft, ctx: SaveCtx): { expense: Expense; remember: LastSplit } {
+export function toExpense(draft: Draft, ctx: SaveCtx): { expense: Expense; remember: LastSplit } {
   const { group, order, me, personal, existing } = ctx
+  // A template that is an EMI never loses it once a second instalment exists, and a repeat with copies never becomes one.
+  if (emiLocked(existing, ctx.all) && draft.repeat !== 'emi') throw new Error(EMI_STAYS)
+  if (draft.repeat === 'emi' && repeatHasCopies(existing, ctx.all)) throw new Error(EMI_HAS_COPIES)
+  // A locked plan's money is built on its stored total, so paid-by, the split and its input stay in the plan's units.
+  const d = lockedDraft(draft, ctx)
   if (!validAmount(d)) throw new Error('Enter an amount')
   const paidBy = selectPaidBy(d, me, personal)
   const sp = selectSplits(d, order, me, personal)

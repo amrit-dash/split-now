@@ -88,7 +88,7 @@ import { useFxRate } from './useFxRate'
 type SheetKind = 'group' | 'category' | 'icon' | 'payer' | 'currency' | 'split' | null
 
 /** Where to send the eye when a save is refused; the first problem in this order gets focus. */
-const ERROR_ORDER: ErrorKey[] = ['amount', 'cur', 'description', 'date', 'payers', 'split', 'fx', 'until', 'months']
+const ERROR_ORDER: ErrorKey[] = ['amount', 'cur', 'description', 'date', 'payers', 'split', 'fx', 'until', 'months', 'repeat']
 const ERROR_TARGET: Record<ErrorKey, string> = {
   amount: 'expense-amount',
   description: 'expense-description',
@@ -100,6 +100,7 @@ const ERROR_TARGET: Record<ErrorKey, string> = {
   cur: 'expense-amount',
   date: 'expense-amount',
   months: 'expense-repeat',
+  repeat: 'expense-repeat',
 }
 
 /**
