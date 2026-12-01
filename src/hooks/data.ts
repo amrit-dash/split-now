@@ -6,7 +6,8 @@ import type { ActivityEntry, Capture, ChatMessage, Expense, ExpenseComment, Grou
 import type { PayLink } from '@/lib/paylinks'
 import { countable, netBalances, pairwiseDebts } from '@/lib/balances'
 import { simplifyDebts } from '@/lib/simplify'
-import { planCatchUp } from '@/lib/recurrence'
+import { catchUpOrder, planCatchUp } from '@/lib/recurrence'
+import { emiCatchUpBlocked } from '@/lib/emi'
 import { todayISO } from '@/lib/id'
 import { mergeFeeds } from '@/lib/activity'
 import { canPurge, countedSettlements, expiredTrash, isDisputed, isPending, liveItems, trashedItems, waitingSettlements } from '@/lib/trust'
@@ -99,21 +100,48 @@ const keys = {
 // A converted private group's name, emoji and people's names are tokens too (vault-open.ts).
 const startGroups = (uid: string) => openedGroupsWatch<Group, SnapMeta>((cb) => repo.watchGroups(uid, cb))
 const startCaptures = (uid: string) => (cb: (c: Capture[], m?: SnapMeta) => void) => repo.watchCaptures(uid, cb)
+/**
+ * Each watched group's last expenses snapshot as stored (a private group's words still sealed):
+ * what recurring catch-up copies. The store holds the opened copy, which must never be written back
+ * (a locked group's is scrambled), so catch-up keeps its own.
+ */
+const storedExpenses = new Map<string, Expense[]>()
 // A group created a moment ago may not be on the server yet: wait for it rather than say "not found" (lib/fresh).
-const startGroup = (id: string) => openedWatch<Group | null, SnapMeta>(id, (cb) => watchGroupSettled(repo.watchGroup, id, cb))
+// An EMI plan that needs an OK waits for the group's members (emiCatchUpBlocked); when the group
+// arrives after the expenses, catch-up runs again on the expenses already here, from the same
+// listener (attempted keeps it from writing anything twice).
+const startGroup = (id: string) => {
+  const watch = openedWatch<Group | null, SnapMeta>(id, (cb) => watchGroupSettled(repo.watchGroup, id, cb))
+  return (cb: (g: Group | null, m?: SnapMeta) => void): Unsub =>
+    watch((g, m) => {
+      cb(g, m)
+      const stored = storedExpenses.get(id)
+      if (g?.members && stored) catchUpRecurring(stored, undefined, g)
+    })
+}
 /** The group's expenses; the one place recurring catch-up runs (once per snapshot, whoever is watching). */
 // A private group's words arrive as tokens: openedWatch (lib/vault-open.ts) opens them with the
 // group's key, or shows them locked, for every query of that group below. Recurring catch-up
 // copies the stored tokens as they are.
-const startExpenses = (id: string) =>
-  openedWatch<Expense[], SnapMeta>(id, (cb) =>
+const startExpenses = (id: string) => {
+  const watch = openedWatch<Expense[], SnapMeta>(id, (cb) =>
     rewatchWhileFresh(id, () =>
       repo.watchExpenses(id, (l, m) => {
         cb(l, m)
-        catchUpRecurring(l)
+        storedExpenses.set(id, l)
+        // The group's members, when this device already has the group, for an EMI's approval check.
+        catchUpRecurring(l, undefined, peekShared<Group | null>(keys.group(id)))
       }),
     ),
   )
+  return (cb: (l: Expense[], m?: SnapMeta) => void): Unsub => {
+    const unsub = watch(cb)
+    return () => {
+      unsub()
+      storedExpenses.delete(id)
+    }
+  }
+}
 const startSettlements = (id: string) => openedWatch<Settlement[], SnapMeta>(id, (cb) => rewatchWhileFresh(id, () => repo.watchSettlements(id, cb)))
 const startActivity = (id: string, max: number) =>
   openedWatch<ActivityEntry[], SnapMeta>(id, (cb) => rewatchWhileFresh(id, () => repo.watchActivity(id, cb, max)))
@@ -221,14 +249,21 @@ const attempted = new Set<string>()
 
 /**
  * Recurring expenses: create any occurrences that came due since the group was last
- * opened. Runs on every expense snapshot for a member; writes are idempotent.
+ * opened. Runs on every expense snapshot for a member, and again when the group's members arrive
+ * after them; writes are idempotent. An EMI's copies stop at what's left of its total (emiCapToLeft).
+ * An EMI plan waits while it is paid off, used up or waiting for its OK (emiCatchUpBlocked);
+ * it isn't marked attempted then, so a later snapshot (the approval, the group arriving) retries.
  */
-export function catchUpRecurring(expenses: Expense[], today = todayISO()) {
+export function catchUpRecurring(expenses: Expense[], today = todayISO(), group?: Group | null) {
+  const members = group?.members
   for (const e of expenses) {
     if (!e.recurrence || e.deletedAt) continue
+    if (e.emi && emiCatchUpBlocked(e, expenses, members)) continue
     const key = `${e.groupId}/${e.id}@${e.recurrence.nextDate}|${e.recurrence.until ?? ''}`
     if (attempted.has(key)) continue
-    const plan = planCatchUp(e, today)
+    // The group's member order, as the form uses it, so an EMI copy's odd paisa lands where an edit would put it.
+    const order = catchUpOrder(group, e, !!group && isUnlocked(group.id))
+    const plan = planCatchUp(e, today, undefined, { order, all: expenses })
     if (!plan) continue
     attempted.add(key)
     repo.saveRecurringOccurrences(plan.template, plan.occurrences).catch((err) => console.warn('Recurring catch-up failed', err))

@@ -50,6 +50,7 @@ export const FLAG_NAMES = [
   'aiTranscribe',
   'aiTranscribeShared',
   'profileSync',
+  'emi',
 ] as const
 export type FlagName = (typeof FLAG_NAMES)[number]
 
@@ -131,6 +132,10 @@ export const FLAG_INFO: Record<FlagName, { label: string; hint: string }> = {
   profileSync: {
     label: 'Copy profiles into groups on the server',
     hint: 'A new name, photo, payment details or badge reaches all of someone’s groups straight away, and a new member’s photo shows as soon as they join. Off: each person’s own app still copies them the next time it opens. Server-enforced.',
+  },
+  emi: {
+    label: 'EMI',
+    hint: 'EMI choice in Repeat; EMIs already running carry on.',
   },
   aiPayments: {
     label: 'Check payment screenshots with AI',

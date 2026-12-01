@@ -14,13 +14,15 @@
 // Same stability as scripts/readme-media.mjs: a fixed clock, a seeded Math.random, toasts hidden.
 import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
-const ROOT = new URL('..', import.meta.url).pathname
+// fileURLToPath, not .pathname: a checkout under a folder with spaces would read as %20.
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 // Every theme and accent the app offers, each accent with its default ink (the text colour on it),
 // read from src/lib/accent.ts so a new accent is shot without editing this file.
 const THEMES = ['light', 'dark']
@@ -141,7 +143,8 @@ const byId = (page, id) => page.getByTestId(id).first()
 
 /*
  * The shots. `go` opens and sets up the screen; `marks` maps a step number (1-based, as Help numbers
- * them) to the part it's about; `within` crops to one element (a sheet) instead of the page.
+ * them) to the part it's about; `within` crops to one element (a sheet) instead of the page;
+ * `frame` lists parts the crop must hold whole without a marker (a card that would otherwise be cut).
  */
 const SHOTS = [
   {
@@ -195,6 +198,25 @@ const SHOTS = [
         6: byId(page, 'split-done'),
       }
     },
+  },
+  {
+    id: 'emi',
+    go: async (page, url) => {
+      await page.goto(`${url}/add?group=g_flat`)
+      await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Phone')
+      // the amount first, as e2e/emi.spec.ts does: picking EMI carries it over as the plan's Total
+      await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('60000')
+      await byId(page, 'emi-mode').click()
+      await byId(page, 'emi-months-12').click()
+      await byId(page, 'emi-plan').waitFor()
+    },
+    // steps 3 and 4 happen later (an instalment added, the expense opened), so this shot marks only 1 and 2
+    marks: (page) => ({
+      1: byId(page, 'emi-mode'),
+      2: byId(page, 'emi-fields'),
+    }),
+    // the whole amount card, down past its date chips, so the picture doesn't end through them
+    frame: (page) => [byId(page, 'emi-fields').locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " card ")][1]')],
   },
   {
     id: 'settle-up-upi',
@@ -304,7 +326,9 @@ const MIN_CROP = 300
 
 async function main() {
   const server = arg('url') ? { url: arg('url'), stop: () => {} } : await startServer()
-  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || '/opt/pw-browsers/chromium' })
+  // The cloud container's preinstalled Chromium when there is one, else Playwright's own (a Mac).
+  const preinstalled = process.env.E2E_CHROMIUM || (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined)
+  const browser = await chromium.launch({ executablePath: preinstalled })
   const data = (() => {
     try {
       return JSON.parse(readFileSync(DATA, 'utf8'))
@@ -343,13 +367,17 @@ async function main() {
         if (b) marks.push({ step: Number(step), ...b })
         else console.warn(`  ${shot.id}: step ${step} isn't on screen, no marker`)
       }
-      // The crop: one element (a sheet), or the band of the page that holds every marked part.
+      // The crop: one element (a sheet), or the band of the page that holds every marked part (and every framed one).
       let crop
       if (shot.within) crop = await box(byId(page, shot.within))
       else {
+        const framed = []
+        for (const loc of shot.frame?.(page) ?? []) framed.push(await box(loc))
+        const parts = [...marks, ...framed]
         // room above the first part for its heading (a sheet's title, a card's label)
-        const top = Math.max(0, Math.min(...marks.map((m) => m.y)) - MARGIN * 4)
-        const bottom = Math.min(H, Math.max(...marks.map((m) => m.y + m.height)) + MARGIN * 2)
+        const top = Math.max(0, Math.min(...parts.map((m) => m.y)) - MARGIN * 4)
+        // a framed part ends the picture just past its edge, before the next card starts (cards sit 12 px apart)
+        const bottom = Math.min(H, Math.max(...marks.map((m) => m.y + m.height + MARGIN * 2), ...framed.map((m) => m.y + m.height + 6)))
         const grow = Math.max(0, MIN_CROP - (bottom - top))
         const y = Math.max(0, top - grow / 2)
         crop = { x: 0, y, width: W, height: Math.min(H - y, bottom - top + grow) }

@@ -271,15 +271,28 @@ function PartView({ part: p, mark, step, still }: { part: Part; mark?: string; s
           <span className="text-muted truncate">{p.value}</span>
         </div>
       )
-    case 'button':
-      return (
+    case 'button': {
+      const button = (
         <div
           {...tag}
-          className={`rounded-xl px-2 py-2 text-center text-[0.7rem] font-bold transition ${p.primary ? 'bg-fill text-on-fill' : 'bg-white shadow-sm dark:bg-ink-800'} ${on ? `${ring} scale-[0.97] delay-[450ms]` : ''}`}
+          className={`rounded-xl px-2 py-2 text-center text-[0.7rem] font-bold transition ${p.primary ? 'bg-fill text-on-fill' : 'bg-white shadow-sm dark:bg-ink-800'} ${on ? `${ring} scale-[0.97] delay-[450ms]` : ''} ${p.items?.length ? 'min-w-0 flex-1' : ''}`}
         >
           {p.label}
         </div>
       )
+      // buttons beside it (Pay off the rest now with Stop), drawn plain as the app's secondary ones
+      if (!p.items?.length) return button
+      return (
+        <div className="flex gap-1">
+          {button}
+          {p.items.map((it) => (
+            <div key={it.label} className="shrink-0 rounded-xl bg-white px-3 py-2 text-center text-[0.7rem] font-bold shadow-sm dark:bg-ink-800">
+              {it.label}
+            </div>
+          ))}
+        </div>
+      )
+    }
     case 'chips':
       return (
         <div {...tag} className={`flex flex-wrap gap-1 rounded-xl ${ring}`}>

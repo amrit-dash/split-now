@@ -46,6 +46,15 @@ const art: Record<UiIconName, ReactElement> = {
       </g>
     </>
   ),
+  battery: (
+    <>
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
+        <path d="M2 12c0-3.8 0-5.7 1.2-6.8C4.3 4 6.2 4 10 4h1.5c3.8 0 5.7 0 6.8 1.2 1.2 1.1 1.2 3 1.2 6.8s0 5.7-1.2 6.8c-1.1 1.2-3 1.2-6.8 1.2H10c-3.8 0-5.7 0-6.8-1.2C2 17.7 2 15.8 2 12Z" />
+        <path d="M7 9s.5.9.5 3-.5 3-.5 3" />
+        <path d="M10.5 9s.5.9.5 3-.5 3-.5 3m9.5-5q1.4 0 1.7.3.4.4.3 1.7 0 1.4-.3 1.7-.4.4-1.7.3z" opacity=".5" />
+      </g>
+    </>
+  ),
   bell: (
     <>
       <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">

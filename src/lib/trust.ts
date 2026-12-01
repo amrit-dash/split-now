@@ -1,5 +1,5 @@
 import type { Cents, Expense, ExpenseFlag, Group, MemberId, Settlement } from '@/types'
-import { type ApprovalGroup, approvalNeeded, editApprovalOutcome, groupThreshold } from './approval'
+import { type ApprovalGroup, approvalNeeded, editApprovalOutcome, editAutoApproved, groupThreshold } from './approval'
 import { activeMembers, isRemoved } from '../../shared/members'
 import { PURGE_HOLD_DAYS, purgeHeld, purgeOpensAt, TRASH_DAYS } from '../../shared/group-trash'
 import { tuning } from '../../shared/app-tuning'
@@ -161,9 +161,49 @@ export function flaggableAs(e: Pick<Expense, 'paidBy' | 'splits'>, g: Pick<Group
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-/** Who pays/owes what changed (approvals given for the old numbers no longer apply). */
-export function moneyChanged(prev: Pick<Expense, 'amount' | 'paidBy' | 'splits'>, next: Pick<Expense, 'amount' | 'paidBy' | 'splits'>) {
-  return prev.amount !== next.amount || !same(sortKeys(prev.paidBy), sortKeys(next.paidBy)) || !same(sortKeys(prev.splits), sortKeys(next.splits))
+type PlanFields = Pick<Expense, 'date' | 'emi' | 'recurrence' | 'recurringFrom'>
+type MoneyFields = Pick<Expense, 'amount' | 'paidBy' | 'splits'> & Partial<PlanFields>
+/**
+ * An EMI plan (the template) moved: its start date, total or months changed, or it became an
+ * EMI. Its instalments are dated from the template, so moving the date back would let a whole
+ * new set of instalments in on the old OK; the rules treat it as a money change
+ * (firestore.rules emiPlanMoved). Clearing the schedule (Stop, the pay-off) is not a move, and
+ * neither is the last date: Undo after Stop brings the schedule back, and copies are pinned by
+ * n <= months and the date check anyway, so a new `until` can't let more in.
+ */
+export function emiPlanMoved(prev: Partial<PlanFields>, next: Partial<PlanFields>): boolean {
+  if (!next.emi || next.recurringFrom) return false
+  return prev.date !== next.date || prev.emi?.total !== next.emi.total || prev.emi?.months !== next.emi.months
+}
+/** Who pays/owes what changed, or an EMI's plan moved (approvals given for the old numbers no longer apply). */
+export function moneyChanged(prev: MoneyFields, next: MoneyFields) {
+  return (
+    prev.amount !== next.amount ||
+    prev.emi?.total !== next.emi?.total ||
+    prev.emi?.months !== next.emi?.months ||
+    emiPlanMoved(prev, next) ||
+    !same(sortKeys(prev.paidBy), sortKeys(next.paidBy)) ||
+    !same(sortKeys(prev.splits), sortKeys(next.splits))
+  )
+}
+/**
+ * The amount an approval threshold is judged on: an EMI plan (the template) by its total, since
+ * agreeing to instalment 1 is agreeing to the whole plan (owner, 1 Dec 2026). Copies use their own.
+ */
+export const approvalAmount = (e: Pick<Expense, 'amount' | 'emi' | 'recurringFrom'>): Cents => (e.emi && !e.recurringFrom ? e.emi.total : e.amount)
+
+/**
+ * Whether the group's edit auto-approve let this edit's amount change through (approvals stay,
+ * and the activity line says "Edit approved automatically"): judged on what the approval was for
+ * (approvalAmount: an EMI plan's total), and never for an EMI plan that moved, which always asks again.
+ */
+export function editAutoApprovedFor(prev: Expense, next: Expense, g: ApprovalPolicy): boolean {
+  if (emiPlanMoved(prev, next)) return false
+  return editAutoApproved({
+    group: g,
+    before: { amount: approvalAmount(prev), requiresApproval: prev.requiresApproval },
+    after: { amount: approvalAmount(next) },
+  })
 }
 const sortKeys = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)))
 
@@ -171,11 +211,14 @@ const sortKeys = (r: Record<string, number>) => Object.fromEntries(Object.entrie
  * The document to write when saving an expense from the form. Trust fields come from the
  * stored copy (`prev`), never from the form, so an edit can't wipe someone's flag:
  *  - dispute and trash fields are kept as they are,
- *  - requiresApproval is set on create above the threshold; on an edit it follows
+ *  - requiresApproval is set on create above the threshold (an EMI plan judged on its total,
+ *    approvalAmount); on an edit it follows
  *    editApprovalOutcome (src/lib/approval.ts): 'clear' drops it (at or below the threshold, or
- *    approval off: the expense counts at once), 'keep' leaves it as it was, 'rerequest' sets it,
- *  - approvals survive unless the money changed (then only the editor's own stays), except
- *    after an amount change the group's edit auto-approve let through ('keep'): all stay,
+ *    approval off: the expense counts at once), 'keep' leaves it as it was (or sets it for an
+ *    EMI plan that moved, emiPlanMoved), 'rerequest' sets it,
+ *  - approvals survive unless the money changed or an EMI plan moved (then only the editor's own
+ *    stays), except after an amount change the group's edit auto-approve let through ('keep'):
+ *    all stay (never for a moved plan),
  *  - `g` undefined means the group isn't known on this device yet: nothing is cleared then,
  *    since the rules would refuse dropping the mark if the group still asks for it.
  */
@@ -189,14 +232,17 @@ export function prepareExpenseSave(prev: Expense | undefined, next: Expense, g: 
     out.deletedAt = prev.deletedAt
     out.deletedBy = prev.deletedBy
   }
-  const outcome = g && prev ? editApprovalOutcome({ group: g, before: prev, after: next }) : undefined
+  const before = prev && { amount: approvalAmount(prev), requiresApproval: prev.requiresApproval }
+  const after = { amount: approvalAmount(next) }
+  const outcome = g && before ? editApprovalOutcome({ group: g, before, after }) : undefined
   if (!g) {
     if (prev?.requiresApproval) out.requiresApproval = true
   } else if (!prev) {
-    if (needsApproval(g, next.amount)) out.requiresApproval = true
-  } else if (outcome === 'rerequest' || (outcome === 'keep' && prev.requiresApproval)) out.requiresApproval = true
+    if (needsApproval(g, after.amount)) out.requiresApproval = true
+  } else if (outcome === 'rerequest' || (outcome === 'keep' && (prev.requiresApproval || emiPlanMoved(prev, next)))) out.requiresApproval = true
   if (prev?.approvals) {
-    const autoApproved = outcome === 'keep' && prev.amount !== next.amount
+    // A moved plan always asks again, whatever edit auto-approve allows.
+    const autoApproved = !!g && editAutoApprovedFor(prev, next, g)
     const kept = moneyChanged(prev, next) && !autoApproved ? (prev.approvals[editorUid] ? { [editorUid]: true as const } : undefined) : prev.approvals
     if (kept && Object.keys(kept).length) out.approvals = kept
   }
@@ -241,7 +287,8 @@ export function expenseEditPatch(prev: Expense, next: Expense, opts: { keepAppro
     else set[k] = b[k]
   }
   const out: ExpenseEditPatch = { set, unset }
-  if (moneyChanged(prev, next) && !opts.keepApprovals) out.approvals = next.approvals && Object.keys(next.approvals).length ? next.approvals : null
+  if (moneyChanged(prev, next) && (!opts.keepApprovals || emiPlanMoved(prev, next)))
+    out.approvals = next.approvals && Object.keys(next.approvals).length ? next.approvals : null
   return out
 }
 
@@ -271,7 +318,20 @@ export function prepareOccurrence(o: Expense, g: ApprovalPolicy): Expense {
     updatedBy: _e,
     ...rest
   } = o
-  return needsApproval(g, o.amount) ? { ...rest, requiresApproval: true } : rest
+  // An EMI instalment inherits the plan's OK (the template was judged on the total).
+  return !o.emi && needsApproval(g, o.amount) ? { ...rest, requiresApproval: true } : rest
+}
+
+/**
+ * An EMI's pay-off ("Pay off the rest now", planPayOff in src/lib/emi.ts) as written: an ordinary
+ * create by whoever taps it (their createdBy), carrying none of the template's trust fields, editor,
+ * schedule or photos, and never its own OK (it inherits the approved plan; the rules refuse
+ * approvals, flags or trash fields on a create and an editor on a new expense).
+ */
+export function preparePayOff(o: Expense, uid: string): Expense {
+  const { recurrence: _s, ...rest } = prepareOccurrence(o, {})
+  const { requiresApproval: _r, ...out } = rest
+  return { ...out, createdBy: uid }
 }
 
 /**

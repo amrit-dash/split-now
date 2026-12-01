@@ -14,7 +14,7 @@ export type PartKind =
   | 'field' // a text field: types `value` when tapped
   | 'search' // a search field (types `value`) with the Sort and filter button beside it: `items[0]`, its label the count
   | 'row' // a label with a value on the right (Paid by, Split)
-  | 'button' // a full-width button; `primary` for the main one
+  | 'button' // a full-width button; `primary` for the main one; `items` are plain buttons beside it
   | 'chips' // a row of choices; the tapped one is picked
   | 'tiles' // big buttons in a grid (the + sheet)
   | 'list' // rows of people or groups, each with an icon
@@ -766,6 +766,22 @@ Object.assign(SCENES, {
     settings('Rent', [
       { kind: 'row', label: 'Repeats monthly', value: 'Next on 1 Nov' },
       { kind: 'button', label: 'Stop repeating', mark: 'stop' },
+    ]),
+  ],
+  emi: [
+    settings('Add expense', [
+      // EMI stays picked after its own step, as it does in the form
+      { kind: 'chips', items: [{ label: 'Money spent' }, { label: 'EMI', mark: 'mode', on: true }, { label: 'Money received' }] },
+      { kind: 'field', label: 'What was it for?', value: 'Phone', icon: '🛍️' },
+      { kind: 'field', label: 'Total', value: '₹60,000' },
+      // step 2 names the Months: the pointer picks 12
+      { kind: 'chips', items: [{ label: '3' }, { label: '6' }, { label: '12', mark: 'total-months' }, { label: '24' }, { label: 'Other' }] },
+      { kind: 'note', label: '₹5,000 a month · 12 instalments' },
+    ]),
+    settings('Phone', [
+      { kind: 'row', label: 'EMI · ₹5,000 a month', value: '3 of 12 added', mark: 'progress' },
+      { kind: 'note', label: '₹45,000 left · next on 1 Apr' },
+      { kind: 'button', label: 'Pay off the rest now', primary: true, mark: 'payoff', items: [{ label: 'Stop' }] },
     ]),
   ],
   'comments-flags': [

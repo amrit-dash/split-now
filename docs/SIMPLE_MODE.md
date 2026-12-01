@@ -48,6 +48,7 @@ Simple keeps nearly every everyday feature; it differs mostly in Settings and a 
 | Group menu | Insights and the rest | Money received, Export CSV |
 | Group balances, Balances | Remind and Nudge; Quick add’s “remind Rahul” (Balances with just them, owner 23 Oct 2026: all of the Quick add revamp is Simple) | |
 | Expense form | Every split type, Repeat, Save as an open item, icon picker, Split at the table, currency picker and the converted amount | Editing the exchange rate (the Expense / Money received switch shows in Simple too, owner Oct 2026; the group menu's Money received stays hidden) |
+| Expense form: EMI | EMI as its own choice at the top of Add expense (Money spent \| EMI \| Money received), with Total, the Months chips, the plan line and its bar (owner, 2 Dec 2026: a USP, so Simple shows it) | |
 | Expense detail | Everything | |
 | Settle up | Read from screenshot, method chips, note, Pay in ₹ instead with its Trip / Today rate choice (owner, 24 Oct 2026) | Waive the rest |
 | Inbox | Every item, sort pickers, bulk add | Auto-capture promo |

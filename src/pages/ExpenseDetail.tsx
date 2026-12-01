@@ -13,7 +13,7 @@ import { ChevronDown, Loader2, Paperclip } from 'lucide-react'
 import { CameraIcon, CopyIcon, EditIcon, ImageAddIcon, RepeatIcon, SendIcon, TrashIcon } from '@/components/icons'
 import { repo } from '@/data'
 import { useMe } from '@/hooks/auth'
-import { myMemberId, useAllExpenses, useComments, useGroup } from '@/hooks/data'
+import { memberOrder, myMemberId, useAllExpenses, useComments, useGroup } from '@/hooks/data'
 import type { Expense, ExpenseComment, Group } from '@/types'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcons, expenseEmoji, isIcon } from '@/lib/icons'
@@ -21,8 +21,10 @@ import { useLongPress } from '@/hooks/useLongPress'
 import { IconSheet } from '@/components/IconSheet'
 import { IconFace } from '@/components/IconFace'
 import { useIconAi } from '@/hooks/useIconAi'
-import { formatMoney } from '@/lib/money'
+import { formatEmiMoney, formatMoney } from '@/lib/money'
 import { FREQ_LABEL } from '@/lib/recurrence'
+import { emiCanRestart, emiCard, emiLabel, planPayOff, scaleSplitInput } from '@/lib/emi'
+import { todayISO } from '@/lib/id'
 import { rateLabel } from '@/lib/fx'
 import { colorFor } from '@/lib/colors'
 import { Avatar } from '@/components/Avatar'
@@ -33,6 +35,7 @@ import { SwipeRow } from '@/components/SwipeRow'
 import { usePageTitle } from '@/lib/brand'
 import { HistoryCard, TrashedBanner, TrustBadges, TrustPanel, useUndoableDelete } from '@/components/Trust'
 import { labelOf, memberIdOfUid } from '@/lib/shortNames'
+import { expenseMemberIds } from '@/lib/members'
 import { handlersOf, isReceived, sharesOf } from '../../shared/received'
 import { useEdgeFade } from '@/hooks/useEdgeFade'
 
@@ -44,10 +47,16 @@ export default function ExpenseDetail() {
   const { user } = useMe()
   const nav = useNavigate()
   const toast = useToast()
+  const confirm = useConfirm()
   const undoable = useUndoableDelete()
   const patient = usePatience(`${groupId}/${expenseId}`)
   // Hooks before the early returns: the "Added by" line hides in the Minimal look.
   const showAdded = useShows(2)
+  // Pay off the rest now is busy from the tap until the write is sent, so its confirm can't open twice.
+  const [payingOff, setPayingOff] = useState(false)
+  // The latest list, for a toast's Undo that runs after this render (Stop repeating).
+  const expensesRef = useRef(expenses)
+  expensesRef.current = expenses
   const e = expenses?.find((x) => x.id === expenseId)
   // An old link to an import summary pointed here with the group's id: open the group.
   const importLink = !!groupId && expenseId === groupId
@@ -79,16 +88,62 @@ export default function ExpenseDetail() {
   const name = (id: string) => (id === me ? 'You' : labelOf(group.members, id, 'Former member', me))
 
   const template = e.recurringFrom ? expenses.find((x) => x.id === e.recurringFrom) : undefined
+  // An EMI plan (the template): its card replaces the Repeats card, once it has started or after it ended.
+  const plan =
+    e.emi && !e.recurringFrom
+      ? emiCard(
+          e,
+          expenses,
+          group.members,
+          (c) => formatEmiMoney(c, cur),
+          (d) => formatDate(d),
+          todayISO(),
+        )
+      : undefined
+  // The template's split input is in the plan's total; its item list shows instalment 1's share.
+  const shownInput = e.emi && !e.recurringFrom ? (scaleSplitInput(e.splitInput, e.emi.total, e.amount) ?? e.splitInput) : e.splitInput
+
+  const payOff = async () => {
+    if (payingOff) return
+    // The odd paisa by the group's member order, as catch-up and the form send it.
+    const p = planPayOff(e, expenses, todayISO(), undefined, memberOrder(group, expenseMemberIds(e)))
+    if (!p) return
+    setPayingOff(true)
+    try {
+      const ok = await confirm({
+        title: `Add the last ${formatEmiMoney(p.payoff.amount, cur)} today and end this EMI?`,
+        message: 'The instalments already added stay as they are.',
+        confirmLabel: 'Pay off',
+      })
+      if (!ok) return
+      await repo.payOffEmi(p.template, p.occurrences, p.payoff)
+      toast('EMI paid off', 'ok')
+    } catch (err) {
+      toast(errText(err), 'err')
+    } finally {
+      setPayingOff(false)
+    }
+  }
 
   // Nothing is lost (copies already added stay), so no confirm: an Undo puts the schedule back.
+  // Not for an EMI that has been paid off meanwhile (another phone): that ended it for good, and the
+  // rules refuse the schedule coming back (emiCanRestart). expensesRef is the list as it is when Undo is tapped.
   const stopRepeating = async () => {
     const before = e
     try {
       await repo.saveExpense({ ...e, recurrence: undefined, updatedAt: Date.now() })
+      if (!emiCanRestart(before, expensesRef.current ?? [])) {
+        toast('This expense no longer repeats', 'ok')
+        return
+      }
       toast('This expense no longer repeats', 'ok', {
         action: {
           label: 'Undo',
           run: () => {
+            if (!emiCanRestart(before, expensesRef.current ?? [])) {
+              toast('This EMI was paid off, so it can’t repeat again', 'err')
+              return
+            }
             repo
               .saveExpense({ ...before, updatedAt: Date.now() })
               .then(() => toast('Repeating again'))
@@ -148,6 +203,7 @@ export default function ExpenseDetail() {
       <div className="card p-6 text-center">
         <ExpenseIcon expense={e} color={cat.color} editable={!trashed} vault={!!group.vault} />
         <h1 className="mt-3 text-xl font-bold">{e.description}</h1>
+        {e.emi && <div className="mt-1 text-sm font-semibold text-brand-700 dark:text-brand-300">{emiLabel(e)}</div>}
         <div className="mt-1 text-4xl font-extrabold tabular-nums tracking-tight">{formatMoney(e.amount, cur)}</div>
         {e.original && (
           <div className="mt-1 text-sm text-muted" data-testid="fx-original">
@@ -168,7 +224,40 @@ export default function ExpenseDetail() {
       </div>
       {group.type !== 'personal' && <TrustPanel group={group} expense={e} myMemberId={me} />}
 
-      {e.recurrence && (
+      {plan && (
+        <div className="card mt-3 p-4" data-testid="emi-card">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-200">
+              <RepeatIcon size={20} />
+            </div>
+            <div className="min-w-0 flex-1 text-sm">
+              <div className="font-semibold">{plan.title}</div>
+              {plan.detail && <div className="text-muted">{plan.detail}</div>}
+              {plan.payOffNote && !trashed && <div className="text-muted mt-1 text-xs">{plan.payOffNote}</div>}
+            </div>
+          </div>
+          {plan.state === 'running' && !trashed && (
+            <div className="mt-3 flex gap-2">
+              {plan.canPayOff && (
+                <button
+                  type="button"
+                  onClick={payOff}
+                  disabled={payingOff}
+                  aria-busy={payingOff || undefined}
+                  className="btn-primary min-h-11 min-w-0 flex-1 whitespace-nowrap"
+                  data-testid="emi-payoff"
+                >
+                  Pay off the rest now
+                </button>
+              )}
+              <button type="button" onClick={stopRepeating} className={`btn-secondary min-h-11 ${plan.canPayOff ? 'shrink-0 px-5' : 'flex-1'}`}>
+                Stop
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {e.recurrence && !plan && (
         <div className="card mt-3 flex items-center gap-3 p-4">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-200">
             <RepeatIcon size={20} />
@@ -188,7 +277,13 @@ export default function ExpenseDetail() {
       {e.recurringFrom && !e.recurrence && (
         <div className="card mt-3 flex items-center gap-3 p-4 text-sm">
           <RepeatIcon size={18} className="shrink-0 text-slate-400" aria-hidden />
-          <div className="flex-1 text-muted">Added automatically from a repeating expense.</div>
+          <div className="flex-1 text-muted">
+            {e.emi?.payoff
+              ? 'The rest of an EMI, paid off at once.'
+              : e.emi
+                ? 'Added automatically from an EMI.'
+                : 'Added automatically from a repeating expense.'}
+          </div>
           {template && (
             <Link to={`/groups/${group.id}/expenses/${template.id}`} className="chip shrink-0">
               {template.recurrence ? 'Manage' : 'View original'}
@@ -237,9 +332,9 @@ export default function ExpenseDetail() {
                 </div>
               )
             })}
-            {e.splitType === 'itemized' && e.splitInput.items && (
+            {e.splitType === 'itemized' && shownInput.items && (
               <div className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-sm dark:border-white/5">
-                {e.splitInput.items.map((it, i) => (
+                {shownInput.items.map((it, i) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: receipt items have no id and names can repeat; this read-only list keeps its stored order.
                   <div key={i} className="flex justify-between gap-2">
                     <span className="min-w-0">

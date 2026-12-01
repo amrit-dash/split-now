@@ -79,6 +79,10 @@ describe('mergeExpense', () => {
     const e = { paidBy: { b: 100 }, splits: { b: 100 }, dispute: { u2: { memberId: 'p', reason: 'x' } } }
     expect(mergeExpense(e, 'p', 'k')).toEqual({ dispute: { u2: { memberId: 'k', reason: 'x' } } })
   })
+  it('an EMI plan’s payers in total units fold like who paid', () => {
+    const e = { paidBy: { p: 2000, b: 3000 }, splits: { b: 5000 }, splitInput: { selected: ['b'], payers: { p: 24000, b: 36000 } } }
+    expect(mergeExpense(e, 'p', 'k')).toEqual({ paidBy: { b: 3000, k: 2000 }, splitInput: { selected: ['b'], payers: { b: 36000, k: 24000 } } })
+  })
   it('null for an expense that never names them', () => {
     expect(mergeExpense({ paidBy: { b: 100 }, splits: { b: 50, k: 50 }, splitInput: { selected: ['b', 'k'] } }, 'p', 'k')).toBeNull()
   })

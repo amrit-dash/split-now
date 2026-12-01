@@ -25,7 +25,7 @@ export const FLAG_SECTIONS: readonly Section<FlagName>[] = [
     id: 'expenses',
     title: 'Adding expenses',
     hint: 'The expense form and the + button.',
-    keys: ['quickAdd', 'moneyReceived', 'duplicates', 'merchantMemory', 'whoseTurn'],
+    keys: ['quickAdd', 'moneyReceived', 'duplicates', 'merchantMemory', 'whoseTurn', 'emi'],
   },
   {
     id: 'groups',

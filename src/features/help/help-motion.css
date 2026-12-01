@@ -341,3 +341,44 @@
     transform: translateY(-4px) scale(1.02) rotateY(180deg);
   }
 }
+
+/*
+ * How EMIs work: a phone charging one bar a month (Story.tsx `Charge`). Each ends on the element's
+ * own style, so the still picture is the finished frame.
+ */
+
+/* The fast-charge bolt on Pay off the rest now: it flashes in, holds while the bars fill, and fades. */
+@keyframes charge-bolt {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  30%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Pay off the rest now being pressed: a short dip and back. */
+@keyframes charge-press {
+  45% {
+    transform: scale(0.92);
+  }
+}
+
+/* A soft glow round the phone as a bar charges, and once it is full. */
+@keyframes charge-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

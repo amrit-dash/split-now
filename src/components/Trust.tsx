@@ -9,6 +9,7 @@ import type { ActivityEntry, Expense, Group, Settlement } from '@/types'
 import { activityHref, activityIcon, activityText, amountLabel, describeChanges, fmtAgo, isExpenseEntry, type ActivityCtx } from '@/lib/activity'
 import { canPurge, daysLeftInTrash, flagsOf, isPending, pendingApprovers, PURGE_HOLD_DAYS, purgeAllowedFor, purgeOpensAt, thresholdOf } from '@/lib/trust'
 import { formatMoney } from '@/lib/money'
+import { approveLabel, emiApprovalLine } from '@/lib/emi'
 import { formatDate } from '@/lib/locale'
 import { tuning } from '../../shared/app-tuning'
 import { expenseEmoji } from '@/lib/icons'
@@ -259,6 +260,7 @@ export function TrustPanel({ group, expense: e, myMemberId }: { group: Group; ex
   const iMustApprove = waiting.some((id) => group.members[id]?.uid === user.uid)
   const name = memberNameFor(group, user.uid)
   const cur = group.currency
+  const emiPlan = emiApprovalLine(e, cur)
   const fail = (err: unknown) => toast(errText(err), 'err')
 
   const submitFlag = async () => {
@@ -283,6 +285,8 @@ export function TrustPanel({ group, expense: e, myMemberId }: { group: Group; ex
               <div className="text-slate-600 dark:text-slate-300">
                 Over {formatMoney(thresholdOf(group), cur)}: needs an OK from {waiting.map(name).join(', ')}.
               </div>
+              {/* An EMI plan is judged on its total: the OK is for the whole plan, not one instalment. */}
+              {emiPlan && <div className="mt-1 font-semibold text-slate-700 dark:text-slate-200">{emiPlan}</div>}
             </div>
           </div>
           {iMustApprove && (
@@ -296,7 +300,7 @@ export function TrustPanel({ group, expense: e, myMemberId }: { group: Group; ex
                   .catch(fail)
               }
             >
-              Approve {formatMoney(e.splits[myMemberId!] ?? 0, cur)} share
+              {approveLabel(e, e.splits[myMemberId!] ?? 0, cur)}
             </button>
           )}
         </div>

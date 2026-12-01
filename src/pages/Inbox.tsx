@@ -48,6 +48,7 @@ import { todayISO, uid } from '@/lib/id'
 import { formatDate } from '@/lib/locale'
 import { rateDayNote } from '@/lib/trip-rate'
 import { formatMoney } from '@/lib/money'
+import { approvalRowTitle, emiApprovalLine, shareText } from '@/lib/emi'
 import type { AllPrefs } from '@/lib/push'
 import { buildExpense } from '@/lib/statement'
 import { PageHeader, Segmented } from '@/components/Misc'
@@ -473,6 +474,7 @@ function ToSort({
 function ApprovalRow({ e, d }: { e: Expense; d: GroupData }) {
   const toast = useToast()
   const by = labelForUid(d.group.members, e.createdBy, d.me) ?? 'someone'
+  const plan = emiApprovalLine(e, d.group.currency)
   return (
     <div className="card flex items-center gap-3 p-3">
       <Link to={`/groups/${d.group.id}/expenses/${e.id}`} className="flex min-w-0 flex-1 items-center gap-3">
@@ -480,12 +482,12 @@ function ApprovalRow({ e, d }: { e: Expense; d: GroupData }) {
           {CATEGORIES[e.category]?.emoji ?? '🧾'}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">
-            {e.description} · {formatMoney(e.amount, d.group.currency)}
-          </span>
+          <span className="block truncate font-semibold">{approvalRowTitle(e, d.group.currency)}</span>
+          {/* An EMI plan is judged on its total: the OK is for the whole plan, not one instalment. */}
+          {plan && <span className="block text-xs font-semibold text-brand-700 dark:text-brand-300">{plan}</span>}
           <span className="text-muted block truncate text-xs">
             <span aria-hidden>{d.group.emoji} </span>
-            {d.group.name} · added by {by} · your share {formatMoney(d.me ? (e.splits[d.me] ?? 0) : 0, d.group.currency)}
+            {d.group.name} · added by {by} · your share {shareText(e, d.me ? (e.splits[d.me] ?? 0) : 0, d.group.currency)}
           </span>
         </span>
       </Link>

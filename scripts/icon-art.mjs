@@ -279,6 +279,8 @@ const FEATURE = {
   archive: 'archive',
   arrowBack: 'card-recive',
   badge: 'user-id',
+  /* EMIs (Help's How EMIs work and Pay for something in EMIs): a battery half charged, a plan paid a bar at a time; the bolt is Quick add's */
+  battery: 'battery-half',
   bell: 'bell',
   bellRinging: 'bell-bing',
   bellSlash: 'bell-off',

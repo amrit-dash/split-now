@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Check, Copy, X } from 'lucide-react'
 import { repo } from '@/data'
 import { useMe } from '@/hooks/auth'
-import { memberOrder, myMemberId } from '@/hooks/data'
+import { memberOrder, myMemberId, useAllExpenses } from '@/hooks/data'
 import { useFlag } from '@/hooks/useAppConfig'
 import { useMerchantMemory } from '@/hooks/useMerchants'
 import {
@@ -57,9 +57,16 @@ import {
   type Draft,
   type ErrorKey,
   type SeedArgs,
+  type EntryMode,
   draftAutoEmoji,
   draftEmoji,
   draftIconFields,
+  emiAddedNow,
+  emiPlanBar,
+  emiPlanNote,
+  emiReadOnly,
+  emiSummary,
+  entryModes,
   needsAutoPick,
 } from '@/lib/expense-draft'
 import { GroupIcon } from '@/components/GroupIcon'
@@ -88,7 +95,7 @@ import { useFxRate } from './useFxRate'
 type SheetKind = 'group' | 'category' | 'icon' | 'payer' | 'currency' | 'split' | null
 
 /** Where to send the eye when a save is refused; the first problem in this order gets focus. */
-const ERROR_ORDER: ErrorKey[] = ['amount', 'description', 'payers', 'split', 'fx', 'until']
+const ERROR_ORDER: ErrorKey[] = ['amount', 'cur', 'description', 'date', 'payers', 'split', 'fx', 'until', 'months', 'repeat']
 const ERROR_TARGET: Record<ErrorKey, string> = {
   amount: 'expense-amount',
   description: 'expense-description',
@@ -96,6 +103,11 @@ const ERROR_TARGET: Record<ErrorKey, string> = {
   split: 'split-card',
   fx: 'fx-line',
   until: 'repeat-until',
+  // EMI (src/lib/expense-draft.ts): its Months sit under the Total, its errors under the choice at the top.
+  cur: 'expense-currency',
+  date: 'expense-date',
+  months: 'emi-months',
+  repeat: 'expense-kind',
 }
 
 /**
@@ -169,6 +181,10 @@ export function ExpenseEditor({
   const dupOn = useFlag('duplicates')
   // Money received (shared/received.ts): offered for a new entry while the flag is on; an existing one keeps its switch.
   const receivedOn = useFlag('moneyReceived')
+  // EMI: its own choice at the top while the flag is on. The group's expenses, trashed ones included, say
+  // whether a plan already has a second instalment (then it's fixed) or a repeat has copies.
+  const emiOn = useFlag('emi')
+  const allExpenses = useAllExpenses(group.id) ?? undefined
   const seedArgs = (g: Group, o: MemberId[], m: MemberId): SeedArgs => ({
     group: g,
     order: o,
@@ -325,6 +341,8 @@ export function ExpenseEditor({
   usePageTitle(title)
   // Simple offers it too (owner, Oct 2026); only the group menu's Money received stays Advanced.
   const showReceived = !personal && !capture && !openItem && (existing ? isReceived(existing) : receivedOn || draft.received)
+  // Money spent | EMI | Money received (src/lib/expense-draft.ts entryModes); shown in Simple too.
+  const modes = entryModes({ emiOn, received: showReceived, noEmi: !!capture || !!openItem, draft, existing, all: allExpenses })
   const [asOpenItem, setAsOpenItem] = useState(false)
 
   // Duplicate warning: the same amount within a day, with a similar description, already in this group.
@@ -416,15 +434,28 @@ export function ExpenseEditor({
     setSheet('split')
   }
 
-  const ctx = { group, order, me, personal }
+  // `existing` and `all` let validate and toExpense keep an EMI's fixed plan; while the expenses load, a plan counts as fixed.
+  const ctx = { group, order, me, personal, existing, all: allExpenses }
+  const planFixed = emiReadOnly(existing, allExpenses) && draft.repeat === 'emi'
+  const emiOnForm = draft.repeat === 'emi'
+  // The EMI fields in the amount card: the plan spelled out, the bar, and what's added now.
+  const emiView = {
+    on: emiOnForm,
+    fixed: planFixed,
+    plan: emiOnForm ? emiSummary(draft, group.currency) : undefined,
+    addedNow: emiOnForm && !planFixed ? emiAddedNow(draft, existing) : 0,
+    note: planFixed ? emiPlanNote(existing, allExpenses) : undefined,
+    bar: emiOnForm ? emiPlanBar(draft, existing, allExpenses) : undefined,
+  }
   const preview = useMemo(() => selectSplits(draft, order, me, personal), [draft, order, me, personal])
   const errors = submitted ? validate(draft, ctx) : {}
 
   const focusError = (k: ErrorKey) => {
-    const el = document.getElementById(ERROR_TARGET[k])
+    // A repeat problem sits under the choice at the top for an EMI, under Repeat in More otherwise.
+    const el = document.getElementById(k === 'repeat' && draft.repeat !== 'emi' ? 'expense-repeat' : ERROR_TARGET[k])
     if (!el) return
     el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.focus({ preventScroll: true })
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.getAttribute('role') === 'radiogroup') el.focus({ preventScroll: true })
   }
 
   const save = async () => {
@@ -437,7 +468,7 @@ export function ExpenseEditor({
     }
     setBusy(true)
     try {
-      const { expense: e, remember } = toExpense(draft, { ...ctx, existing, userUid: user.uid, now: Date.now() })
+      const { expense: e, remember } = toExpense(draft, { ...ctx, userUid: user.uid, now: Date.now() })
       await repo.saveExpense(e, { isNew: !existing, ...(openItem && !existing ? { claim: openItem.id } : {}) })
       // A category chosen by hand that differs from what would have been suggested teaches the merchant memory.
       // Never for a private group: the memory is stored as plain text.
@@ -577,25 +608,38 @@ export function ExpenseEditor({
         {!existing && <span className="text-sm font-semibold text-brand-600 dark:text-brand-300">Change</span>}
       </button>
 
-      {/* Expense or money received first: it decides what the card below is. */}
-      {showReceived && (
+      {/* Money spent, EMI or money received first: it decides what the cards below are. */}
+      {(modes || draft.received) && (
         <div className="mt-3">
-          <Segmented<'expense' | 'received'>
-            label="What is it"
-            value={draft.received ? 'received' : 'expense'}
-            onChange={(v) => dispatch({ type: 'received', on: v === 'received' })}
-            options={[
-              { value: 'expense', label: 'Money spent' },
-              { value: 'received', label: 'Money received' },
-            ]}
-            testId="expense-kind"
-          />
+          {modes && (
+            <Segmented<EntryMode>
+              id="expense-kind"
+              label={modes.label}
+              value={modes.mode}
+              onChange={(v) => dispatch({ type: 'mode', mode: v })}
+              options={modes.choices.map((c) => ({ value: c.value, label: c.label, disabled: c.disabled, testId: `${c.value}-mode` }))}
+              testId="expense-kind"
+              fit={modes.choices.length > 2}
+            />
+          )}
           {draft.received && (
             <HintText
               hint={{ full: 'A refund one person got that belongs to several. Whoever received it owes the others their share.', tier: 'key' }}
               as="p"
               className="text-muted mt-2 px-1 text-xs"
             />
+          )}
+          {emiOnForm && !planFixed && (
+            <HintText
+              hint={{ full: 'A total paid in equal monthly instalments. Each month’s instalment is added to the group on its date.', tier: 'key' }}
+              as="p"
+              className="text-muted mt-2 px-1 text-xs"
+            />
+          )}
+          {emiOnForm && errors.repeat && (
+            <p role="alert" className="neg mt-2 px-1 text-sm">
+              {errors.repeat}
+            </p>
           )}
         </div>
       )}
@@ -633,6 +677,7 @@ export function ExpenseEditor({
         onOpenPhoto={setViewing}
         scannedItems={scanned?.parsed.items.length ?? 0}
         onAssignItems={assignItems}
+        emi={emiView}
         onSplitAtTable={splitAtTable}
       />
       <input

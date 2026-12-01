@@ -409,10 +409,10 @@ export interface Repo {
   /** Hard delete (with its comments and receipt). Only the deleter or the group creator may. */
   purgeExpense(groupId: string, id: string): Promise<void>
   /** Add (or replace) the signed-in user's flag on an expense they are part of. */
-  flagExpense(group: Group, expense: Expense, reason: string): Promise<void>
+  flagExpense(group: Group, expense: Expense, reason: string, opts?: { description?: string }): Promise<void>
   /** Remove the signed-in user's own flag. */
   resolveFlag(group: Group, expense: Expense): Promise<void>
-  approveExpense(group: Group, expense: Expense): Promise<void>
+  approveExpense(group: Group, expense: Expense, opts?: { description?: string }): Promise<void>
   /**
    * Downscales and uploads a photo in the background, then patches the expense: as the scanned
    * receipt (receiptUrl/receiptPath, replacing any; the default), or with `slot: 'attached'` as one
@@ -465,9 +465,22 @@ export interface Repo {
   /**
    * Recurring catch-up: write generated occurrences (deterministic ids, so concurrent
    * clients overwrite rather than duplicate) and the template's advanced `recurrence`
-   * (only that field is touched) in one atomic write.
+   * (only that field is touched) in one atomic write. `opts.description` is what an error names
+   * the expense by when its stored one isn't readable (a private group's token; withVault sets it).
    */
-  saveRecurringOccurrences(template: Expense, occurrences: Expense[]): Promise<void>
+  saveRecurringOccurrences(template: Expense, occurrences: Expense[], opts?: { description?: string }): Promise<void>
+  /**
+   * EMI "Pay off the rest now" (src/lib/emi.ts planPayOff) in one atomic write: the instalments
+   * that were due and not yet added (as catch-up writes them, prepareOccurrence), the pay-off as
+   * a new expense by the signed-in user (preparePayOff: no OK of its own), and the template's
+   * schedule removed as an edit by them (only `recurrence`, `updatedAt` and `updatedBy` change).
+   * Like saveExpense it first asks the server for the template (up to 1.5 s), and it throws before
+   * writing anything when the plan has already ended there or the rules would refuse the pay-off
+   * (payOffRefusal: an instalment edited down so it would overrun the total). The write itself is
+   * fire-and-forget; only a refusal nobody could see coming (offline, the template changed since)
+   * arrives through onError. `opts.description` as for saveRecurringOccurrences.
+   */
+  payOffEmi(template: Expense, occurrences: Expense[], payoff: Expense, opts?: { description?: string }): Promise<void>
 
   /**
    * Bulk import (Splitwise / CSV): writes many expenses and settlements into a group the
@@ -825,6 +838,8 @@ export interface SaveExpenseOpts {
    * once can't both win (the rules refuse a claim on an item that is already claimed).
    */
   claim?: string
+  /** What an error names the expense by when its stored description isn't readable (a private group's token; withVault sets it). */
+  description?: string
 }
 
 export interface TablePatch {

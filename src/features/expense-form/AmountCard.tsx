@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { ImagePlus, Paperclip, ReceiptText, ScanText, Users, X } from 'lucide-react'
 import { type FormPhoto, formPhotosView, photoStrip, stripLine } from '@/lib/receipt-photo'
 import type { Group } from '@/types'
@@ -7,9 +8,10 @@ import { IconFace } from '@/components/IconFace'
 import { useLongPress } from '@/hooks/useLongPress'
 import { centsToInput, currencySymbol } from '@/lib/money'
 import type { Action, Draft, Errors } from '@/lib/expense-draft'
-import { draftEmoji } from '@/lib/expense-draft'
+import { draftEmoji, EMI_MONTH_CHIPS, emiCurrencyNote, emiMonthsPick } from '@/lib/expense-draft'
 import { addDaysISO, quickDay, type Suggestion } from '@/lib/recents'
 import { todayISO } from '@/lib/id'
+import { formatDate } from '@/lib/locale'
 import { DateField } from '@/components/DateField'
 import { MoneyInput } from '@/components/MoneyInput'
 import { Spinner } from '@/components/Misc'
@@ -19,6 +21,8 @@ import type { useFxRate } from './useFxRate'
 import { useEdgeFade } from '@/hooks/useEdgeFade'
 
 const ITEMS_OFFER_HINT: Hint = { full: 'Split it by who had what', tier: 'help' }
+// An EMI's amount is the whole plan; the line stops someone typing the price before interest.
+const EMI_TOTAL_HINT: Hint = { full: 'What you’ll pay in all, interest and fees included', tier: 'key' }
 
 /**
  * What, how much, when: category tile + description (with past-description chips), the big
@@ -51,6 +55,7 @@ export function AmountCard({
   scannedItems,
   onAssignItems,
   onSplitAtTable,
+  emi,
 }: {
   draft: Draft
   dispatch: (a: Action) => void
@@ -85,6 +90,11 @@ export function AmountCard({
   scannedItems: number
   onAssignItems: () => void
   onSplitAtTable: () => void
+  /**
+   * EMI picked at the top: the amount is the plan's Total, with Months, the plan line and its bar
+   * under it (ExpenseEditor works them out); `fixed` when the plan can't change here.
+   */
+  emi: EmiView
 }) {
   const fade = useEdgeFade()
   const today = todayISO()
@@ -96,6 +106,10 @@ export function AmountCard({
   // One strip: the scanned receipt first (badged), then the attached ones; five at most.
   const strip = photoStrip({ scan: hasReceipt ? { src: photoSrc, saved: photo === 'saved' } : null, attached })
   const line = stripLine({ scan: hasReceipt, attached: attached.length })
+  // An EMI is in the group's currency: on it, the symbol is shown but not changeable; on another
+  // one (picked before EMI), it stays changeable and the note says why it must go back.
+  const curNote = errors.cur ? undefined : emiCurrencyNote(draft, group.currency)
+  const curLocked = emi.fixed || (emi.on && draft.cur === group.currency)
   return (
     <div className="card mt-3 p-5">
       <div className="flex items-center gap-3">
@@ -172,13 +186,20 @@ export function AmountCard({
           </div>
         </Detail>
       )}
-      <div className="mt-4 flex items-baseline gap-3 border-t border-slate-100 pt-4 dark:border-white/5">
+      {emi.on && (
+        <label htmlFor="expense-amount" className="label mt-4 border-t border-slate-100 pt-4 dark:border-white/5">
+          Total
+        </label>
+      )}
+      <div className={`flex items-baseline gap-3 ${emi.on ? '' : 'mt-4 border-t border-slate-100 pt-4 dark:border-white/5'}`}>
         {/* The symbol itself is the currency button (opens the list); sized to sit with the amount. */}
         <button
           type="button"
+          id="expense-currency"
           onClick={onOpenCurrency}
+          disabled={curLocked}
           className={`min-h-11 min-w-11 shrink-0 rounded-xl pl-1 pr-0.5 font-extrabold leading-none tracking-tight transition active:scale-95 ${currencySymbol(draft.cur).length > 2 ? 'text-3xl' : 'text-5xl'} ${fx.foreign ? 'text-brand-600 dark:text-brand-300' : 'text-muted'}`}
-          aria-label={`Currency: ${draft.cur}. Change`}
+          aria-label={curLocked ? `Currency: ${draft.cur}, the group’s currency for an EMI` : `Currency: ${draft.cur}. Change`}
           aria-haspopup="dialog"
           data-testid="amount-currency"
         >
@@ -189,9 +210,10 @@ export function AmountCard({
           id="expense-amount"
           className="w-full min-w-0 rounded-lg bg-transparent text-5xl font-extrabold tabular-nums tracking-tight outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-brand-500 dark:placeholder:text-slate-500"
           placeholder={centsToInput(0, draft.cur)}
-          aria-label={`Amount in ${draft.cur}`}
+          aria-label={`${emi.on ? 'Total' : 'Amount'} in ${draft.cur}`}
           aria-invalid={errors.amount ? true : undefined}
           aria-describedby={errors.amount ? 'expense-amount-error' : undefined}
+          readOnly={emi.fixed}
           enterKeyHint="done"
           value={draft.amount}
           currency={draft.cur}
@@ -199,11 +221,23 @@ export function AmountCard({
           autoFocus={!existing}
         />
       </div>
+      {emi.on && !emi.fixed && <HintText hint={EMI_TOTAL_HINT} className="text-muted mt-1 text-xs" />}
       {errors.amount && (
         <p id="expense-amount-error" role="alert" className="neg mt-1 text-sm">
           {errors.amount}
         </p>
       )}
+      {errors.cur && (
+        <p role="alert" className="neg mt-1 text-sm">
+          {errors.cur}
+        </p>
+      )}
+      {curNote && (
+        <p className="neg mt-1 text-sm" data-testid="emi-currency-note">
+          {curNote}
+        </p>
+      )}
+      {emi.on && <EmiFields draft={draft} dispatch={dispatch} errors={errors} emi={emi} />}
       {fx.foreign && (
         <FxLine
           cur={draft.cur}
@@ -220,10 +254,20 @@ export function AmountCard({
       {/* Date chips keep their size; Attach takes what's left (icon only on the narrowest phones). */}
       <div className="mt-4 flex gap-1.5">
         {/* With Today or Yesterday picked, the box is just its calendar icon: the chip already says the date. */}
+        {/* A fixed EMI plan's start date is shown, not changeable (like its Total and Months); the chips are off too. */}
         <DateField
-          aria-label={quickDay(draft.date, today) ? `Date: ${quickDay(draft.date, today) === 'today' ? 'today' : 'yesterday'}. Pick another` : 'Date'}
-          iconOnly={!!quickDay(draft.date, today)}
-          className={`!w-auto shrink-0 !py-2 text-sm ${quickDay(draft.date, today) ? 'min-w-11 justify-center' : ''}`}
+          id="expense-date"
+          max={emi.on && !emi.fixed ? today : undefined}
+          aria-label={
+            emi.fixed
+              ? `Date: ${formatDate(draft.date, 'dayYear')}, fixed by the EMI plan`
+              : quickDay(draft.date, today)
+                ? `Date: ${quickDay(draft.date, today) === 'today' ? 'today' : 'yesterday'}. Pick another`
+                : 'Date'
+          }
+          iconOnly={!emi.fixed && !!quickDay(draft.date, today)}
+          disabled={emi.fixed}
+          className={`!w-auto shrink-0 !py-2 text-sm ${!emi.fixed && quickDay(draft.date, today) ? 'min-w-11 justify-center' : ''}`}
           value={draft.date}
           onChange={(v) => dispatch({ type: 'date', date: v || todayISO() })}
         />
@@ -236,7 +280,8 @@ export function AmountCard({
             type="button"
             onClick={() => dispatch({ type: 'date', date: o.d })}
             aria-pressed={draft.date === o.d}
-            className={`min-h-10 shrink-0 rounded-2xl px-2 text-xs font-semibold ${draft.date === o.d ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
+            disabled={emi.fixed}
+            className={`min-h-10 shrink-0 rounded-2xl px-2 text-xs font-semibold disabled:opacity-40 ${draft.date === o.d ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
           >
             {o.label}
           </button>
@@ -255,6 +300,11 @@ export function AmountCard({
           <span className="hidden @[3.75rem]:inline">Attach</span>
         </button>
       </div>
+      {errors.date && (
+        <p role="alert" className="neg mt-1 text-sm">
+          {errors.date}
+        </p>
+      )}
       {strip.length > 0 && (
         <div className="mt-3 rounded-2xl bg-slate-50 p-2 dark:bg-ink-800" data-testid="attached-photos">
           <ul className="flex flex-wrap gap-2.5">
@@ -327,6 +377,136 @@ export function AmountCard({
             </button>
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+export interface EmiView {
+  on: boolean
+  fixed: boolean
+  /** "₹5,000 a month · 12 instalments · last on 1 Nov 2027" (emiSummary) */
+  plan?: string
+  /** instalments a back-dated plan adds the moment it's saved (emiAddedNow) */
+  addedNow: number
+  /** a fixed plan: how to change it, or that it has ended (emiPlanNote) */
+  note?: string
+  /** emiPlanBar */
+  bar?: { months: number; filled: number; segments: number | null }
+}
+
+/**
+ * Months as chips (3, 6, 12, 24, Other: Other reveals the typed number), then the plan spelled out
+ * and its bar: a segment a month, the ones added on saving in the accent. Shown in every look: it's
+ * what the person is agreeing to. Read-only once the plan is fixed.
+ */
+function EmiFields({ draft, dispatch, errors, emi }: { draft: Draft; dispatch: (a: Action) => void; errors: Errors; emi: EmiView }) {
+  const [otherOpen, setOtherOpen] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const pick = emiMonthsPick(draft.months, otherOpen)
+  const chips: Array<{ value: number | 'other'; label: string }> = [
+    ...EMI_MONTH_CHIPS.map((n) => ({ value: n, label: String(n) })),
+    { value: 'other', label: 'Other' },
+  ]
+  const choose = (v: number | 'other') => {
+    if (v === 'other') {
+      setOtherOpen(true)
+      // After the field appears.
+      requestAnimationFrame(() => input.current?.focus())
+      return
+    }
+    setOtherOpen(false)
+    dispatch({ type: 'months', months: String(v) })
+  }
+  return (
+    <div className="mt-4" data-testid="emi-fields">
+      <div id="emi-months-label" className="label">
+        Months
+      </div>
+      <div role="radiogroup" aria-labelledby="emi-months-label" className="grid grid-cols-5 gap-1.5">
+        {chips.map((c) => {
+          const on = pick === c.value
+          return (
+            <button
+              key={c.label}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={c.value === 'other' ? 'Other number of months' : `${c.label} months`}
+              disabled={emi.fixed && !on}
+              onClick={() => !emi.fixed && choose(c.value)}
+              className={`min-h-11 min-w-0 rounded-2xl px-1 text-sm font-semibold tabular-nums transition-colors disabled:opacity-40 ${on ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
+              data-testid={`emi-months-${c.value}`}
+            >
+              {c.label}
+            </button>
+          )
+        })}
+      </div>
+      {pick === 'other' && (
+        <input
+          ref={input}
+          id="emi-months"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="off"
+          enterKeyHint="done"
+          className="input mt-2 tabular-nums"
+          placeholder="2 to 60 months"
+          aria-label="Number of months"
+          readOnly={emi.fixed}
+          value={draft.months}
+          onChange={(e) => dispatch({ type: 'months', months: e.target.value.replace(/\D/g, '').slice(0, 2) })}
+          aria-invalid={errors.months ? true : undefined}
+          aria-describedby={errors.months ? 'emi-months-error' : undefined}
+          data-testid="emi-months-input"
+        />
+      )}
+      {errors.months && (
+        <p id="emi-months-error" role="alert" className="neg mt-1 text-sm">
+          {errors.months}
+        </p>
+      )}
+      {(emi.plan || emi.bar || emi.addedNow > 0 || emi.note) && (
+        <div className="mt-3 space-y-2" data-testid="emi-plan">
+          {emi.plan && <p className="text-sm font-semibold tabular-nums">{emi.plan}</p>}
+          {emi.bar && <PlanBar {...emi.bar} fixed={emi.fixed} />}
+          {emi.addedNow > 0 && <p className="text-muted text-xs">{emi.addedNow} instalments will be added now</p>}
+          {emi.note && <p className="text-muted text-xs">{emi.note}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One segment a month (a continuous bar past 24); the filled ones carry one accent gradient across the bar. */
+function PlanBar({ months, filled, segments, fixed }: { months: number; filled: number; segments: number | null; fixed: boolean }) {
+  const gradient = 'linear-gradient(to right, var(--color-fill), var(--color-fill-to))'
+  const label = fixed ? `${filled} of ${months} instalments added` : `${filled} of ${months} instalments added when you save`
+  return (
+    <div role="img" aria-label={label} className="flex h-2 gap-0.5" data-testid="emi-bar">
+      {segments === null ? (
+        <div className="relative h-full flex-1 overflow-hidden rounded-full bg-fill/15 dark:bg-fill-400/35">
+          <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(filled / months) * 100}%`, backgroundImage: gradient }} />
+        </div>
+      ) : (
+        Array.from({ length: segments }, (_, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: the segments are the months, in order
+            key={i}
+            className={`h-full flex-1 rounded-full ${i < filled ? '' : 'bg-fill/15 dark:bg-fill-400/35'}`}
+            style={
+              i < filled
+                ? {
+                    backgroundImage: gradient,
+                    backgroundSize: `${segments * 100}% 100%`,
+                    backgroundPosition: `${segments > 1 ? (i / (segments - 1)) * 100 : 0}% 0`,
+                  }
+                : undefined
+            }
+          />
+        ))
       )}
     </div>
   )

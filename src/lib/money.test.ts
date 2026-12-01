@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centsToInput, currencySymbol, formatMoney, fromHundredths, groupedInput, minorDigits, parseMoney } from './money'
+import { centsToInput, currencySymbol, formatEmiMoney, formatMoney, fromHundredths, groupedInput, minorDigits, parseMoney } from './money'
 import { captureQuery, parseCaptureAmount, parseCaptureParams } from './capture'
 import { centsToDecimal } from './export'
 
@@ -69,6 +69,17 @@ describe('money', () => {
     expect(formatMoney(12345678, 'INR', { locale: 'en-US' })).toBe('₹123,456.78')
     expect(parseMoney('1,00,000')).toBe(10000000)
     expect(parseMoney('₹2,50,000.50')).toBe(25000050)
+  })
+
+  it('trimWhole drops the decimals of a whole amount only (EMI lines)', () => {
+    expect(formatMoney(500000, 'INR', { trimWhole: true })).toBe('₹5,000')
+    expect(formatMoney(166667, 'INR', { trimWhole: true })).toBe('₹1,666.67')
+    expect(formatMoney(166670, 'INR', { trimWhole: true })).toBe('₹1,666.70')
+    expect(formatMoney(1200, 'JPY', { trimWhole: true })).toBe(formatMoney(1200, 'JPY'))
+    expect(formatEmiMoney(10000000)).toBe('₹1,00,000')
+    // the cache keeps the trimmed and the full formatter apart
+    expect(formatMoney(500000)).toBe('₹5,000.00')
+    expect(formatMoney(-500000, 'INR', { sign: true, trimWhole: true })).toBe('-₹5,000')
   })
 
   it('currency symbols in a locale', () => {

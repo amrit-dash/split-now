@@ -24,9 +24,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
-const ROOT = new URL('..', import.meta.url).pathname
+// fileURLToPath, not .pathname: a checkout under a folder with spaces would read as %20.
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ASSETS = join(ROOT, 'docs/assets')
 const SCREENS = join(ASSETS, 'screens')
 

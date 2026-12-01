@@ -14,6 +14,7 @@ import {
   plain,
   relatedOf,
   searchHelp,
+  flagHides,
   sectionsFor,
   SHOT_ACCENTS,
   shotSrc,
@@ -23,6 +24,7 @@ import {
 } from './help'
 import SHOTS from './help-shots.json'
 import { ACCENTS } from './accent'
+import { FLAG_NAMES } from './flags'
 import { CHAPTERS, SECTIONS } from './help-content'
 import { baseOf, findMark, SCENE_MARKS, SCENES } from './help-scenes'
 import { isSceneGlyph, isUiIcon } from './ui-icons'
@@ -119,6 +121,23 @@ describe('Simple’s guide and Advanced’s', () => {
     expect(relatedOf(add, all).some((s) => s.id === 'money-received')).toBe(true)
     expect(sectionsFor('simple', SECTIONS).some((s) => s.id === 'money-received')).toBe(true)
   })
+  it('leaves out a section whose feature switch is off, in both modes, and keeps it when the switch is on or missing', () => {
+    const emi = SECTIONS.filter((s) => s.flag === 'emi').map((s) => s.id)
+    expect(emi.sort()).toEqual(['emi', 'how-emi-works'])
+    for (const mode of ['simple', 'advanced'] as const) {
+      const off = sectionsFor(mode, SECTIONS, { emi: false }).map((s) => s.id)
+      for (const id of emi) expect(off, `${mode} ${id}`).not.toContain(id)
+      expect(sectionsFor(mode, SECTIONS, { emi: true })).toEqual(sectionsFor(mode, SECTIONS))
+      expect(sectionsFor(mode, SECTIONS, {})).toEqual(sectionsFor(mode, SECTIONS))
+    }
+    const how = SECTIONS.find((s) => s.id === 'how-emi-works')
+    expect(how && flagHides(how, { emi: false })).toBe(true)
+    expect(how && flagHides(how, undefined)).toBe(false)
+    expect(flagHides(SECTIONS[0], { emi: false })).toBe(!!SECTIONS[0].flag)
+  })
+  it('a section’s switch is a real feature switch', () => {
+    for (const s of SECTIONS) if (s.flag) expect(FLAG_NAMES, s.id).toContain(s.flag)
+  })
   it('the guide has no dashes used as punctuation', () => {
     for (const s of SECTIONS) {
       const all = [s.title, s.summary, ...(s.steps ?? []).map((x) => x.text), ...(s.story?.beats ?? []), ...s.points].join(' ')
@@ -166,6 +185,7 @@ describe('the step player and the front page', () => {
     const g = guideLayout(CHAPTERS, SECTIONS)
     expect(g.stories.map((s) => s.id)).toEqual([
       'how-it-works',
+      'how-emi-works',
       'balances-explained',
       'simplify-explained',
       'splits-add-up',

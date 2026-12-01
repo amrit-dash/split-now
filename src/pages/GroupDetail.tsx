@@ -78,6 +78,7 @@ import {
 import { ListOptionsSheet } from '@/features/group-list/ListOptionsSheet'
 import { localISODate } from '@/lib/id'
 import { FREQ_LABEL } from '@/lib/recurrence'
+import { emiChip } from '@/lib/emi'
 import { todayISO } from '@/lib/id'
 import { errText } from '@/lib/errors'
 import { inviteLink } from '@/lib/invite-link'
@@ -1399,7 +1400,12 @@ function ActivityList({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className="line-clamp-2 min-w-0 break-words font-medium leading-snug">{e.description}</span>
-                        {e.recurrence && (
+                        {e.emi && (
+                          <span className="inline-flex shrink-0 items-center rounded-full bg-brand-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-200">
+                            {emiChip(e)}
+                          </span>
+                        )}
+                        {e.recurrence && !e.emi && (
                           <span
                             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-brand-50 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand-700 dark:bg-brand-900/40 dark:text-brand-200"
                             title={`Repeats ${FREQ_LABEL[e.recurrence.freq].toLowerCase()}`}
@@ -1408,7 +1414,9 @@ function ActivityList({
                             {FREQ_LABEL[e.recurrence.freq]}
                           </span>
                         )}
-                        {e.recurringFrom && !e.recurrence && <Repeat size={12} className="text-muted shrink-0" role="img" aria-label="Repeating expense" />}
+                        {e.recurringFrom && !e.recurrence && !e.emi && (
+                          <Repeat size={12} className="text-muted shrink-0" role="img" aria-label="Repeating expense" />
+                        )}
                         <TrustBadges e={e} group={group} />
                       </div>
                       <MetaLine added={addedNote(r)}>

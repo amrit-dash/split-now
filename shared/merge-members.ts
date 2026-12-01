@@ -62,6 +62,8 @@ export interface MergeExpense {
     shares?: Record<string, number>
     adjust?: Record<string, number>
     items?: Array<{ members?: string[]; shares?: Record<string, number> }>
+    /** an EMI plan's payers in total units (src/types.ts SplitInput.payers): folded like paidBy */
+    payers?: Record<string, number>
   }
   dispute?: Record<string, { memberId?: string }>
 }
@@ -82,6 +84,7 @@ export function mergeExpense<E extends MergeExpense>(e: E, from: string, into: s
       percent: foldMap(si.percent, from, into),
       shares: foldMap(si.shares, from, into),
       adjust: foldMap(si.adjust, from, into),
+      payers: foldMap(si.payers, from, into),
       items: si.items?.map((it) => {
         const members = foldList(it.members, from, into)
         const shares = foldMap(it.shares, from, into)
@@ -94,9 +97,10 @@ export function mergeExpense<E extends MergeExpense>(e: E, from: string, into: s
       next.percent !== si.percent ||
       next.shares !== si.shares ||
       next.adjust !== si.adjust ||
+      next.payers !== si.payers ||
       (si.items ?? []).some((it, i) => next.items?.[i] !== it)
     if (changed) {
-      for (const k of ['selected', 'exact', 'percent', 'shares', 'adjust', 'items'] as const) if (next[k] === undefined) delete next[k]
+      for (const k of ['selected', 'exact', 'percent', 'shares', 'adjust', 'payers', 'items'] as const) if (next[k] === undefined) delete next[k]
       patch.splitInput = next
     }
   }

@@ -318,9 +318,9 @@ service cloud.firestore {
       function validFlags(f) {
         return f is map
           && f.keys().hasOnly(['aiImages', 'aiSms', 'liveTables', 'autoCapture', 'quickAdd', 'nudges', 'statementImport',
-              'payLinks', 'duplicates', 'merchantMemory', 'whoseTurn', 'budgetAlerts', 'aiQuickAdd', 'aiPayments', 'openItems', 'groupChat', 'chatAi', 'pushPrompt', 'moneyReceived', 'vaults', 'aiIcons', 'aiIconAuto', 'whatsNew', 'joinApproval', 'aiTranscribe', 'aiTranscribeShared', 'profileSync'])
+              'payLinks', 'duplicates', 'merchantMemory', 'whoseTurn', 'budgetAlerts', 'aiQuickAdd', 'aiPayments', 'openItems', 'groupChat', 'chatAi', 'pushPrompt', 'moneyReceived', 'vaults', 'aiIcons', 'aiIconAuto', 'whatsNew', 'joinApproval', 'aiTranscribe', 'aiTranscribeShared', 'profileSync', 'emi'])
           && f.get('joinApproval', true) is bool
-          && f.get('aiTranscribe', true) is bool && f.get('aiTranscribeShared', true) is bool && f.get('profileSync', true) is bool
+          && f.get('aiTranscribe', true) is bool && f.get('aiTranscribeShared', true) is bool && f.get('profileSync', true) is bool && f.get('emi', true) is bool
           && f.get('openItems', true) is bool && f.get('groupChat', true) is bool && f.get('chatAi', true) is bool && f.get('aiIcons', true) is bool && f.get('aiIconAuto', true) is bool && f.get('whatsNew', true) is bool
           && f.get('pushPrompt', true) is bool && f.get('moneyReceived', true) is bool && f.get('vaults', true) is bool
           && f.get('aiQuickAdd', true) is bool && f.get('aiPayments', true) is bool
@@ -778,6 +778,116 @@ service cloud.firestore {
             && get(tpl).data.createdBy == d.createdBy;
         }
 
+        // EMI (src/lib/emi.ts): a total paid in `months` equal instalments; `n` is which one this
+        // is (the template is 1; the pay-off may be months + 1 when every instalment is in).
+        // Standing note: an EMI template's edit runs close to Firestore's 1000-expression limit per
+        // request. After any change to these rules (or to the expense rules they sit in), rerun
+        // tests/firestore.emi-client.test.ts, which makes that write, before shipping.
+        function validEmi(d) {
+          return !('emi' in d) || (
+            d.emi is map
+            && d.emi.keys().hasAll(['total', 'months', 'n'])
+            && d.emi.keys().hasOnly(['total', 'months', 'n', 'payoff'])
+            && d.emi.total is int && d.emi.total > 0
+            && d.emi.months is int && d.emi.months >= 2 && d.emi.months <= 60
+            && d.emi.n is int && d.emi.n >= 1 && d.emi.n <= d.emi.months + 1
+            // the pay-off ("Pay off the rest now") is one per plan: its id is <templateId>_payoff
+            && (!('payoff' in d.emi) || (d.emi.payoff == true
+                && d.get('recurringFrom', null) is string && expenseId == d.recurringFrom + '_payoff'))
+            // The plan itself (the template) is instalment 1, and its amount is one instalment (at
+            // most total / months + 1, without division), since approval is judged on the total: a
+            // tiny total can't wave a big amount through. It starts out repeating monthly (Stop and
+            // the pay-off clear `recurrence` later).
+            && (d.get('recurringFrom', null) is string || (d.emi.n == 1
+                && d.amount * d.emi.months <= d.emi.total + d.emi.months
+                && (request.method != 'create' || (d.get('recurrence', null) is map && d.recurrence.get('freq', '') == 'monthly')))));
+        }
+        // An edit never changes which plan a copy belongs to (a template given a recurringFrom
+        // would be judged on its instalment and could drop its OK), nor a copy's or pay-off's plan.
+        function planLinkKept(d) {
+          return request.method == 'create'
+            || (d.get('recurringFrom', null) == resource.data.get('recurringFrom', null)
+                && (!(d.get('recurringFrom', null) is string) || d.get('emi', null) == resource.data.get('emi', null)));
+        }
+        function isoDate(s) {
+          // a real month and day number (the day against the month's length is emiDateOk's job)
+          return s is string && s.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
+        }
+        function lastDayOf(y, m) {
+          return m == 2 ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) : (m in [4, 6, 9, 11] ? 30 : 31);
+        }
+        // Instalment n is dated n - 1 months after the template, on the template's day clamped to
+        // that month's last day (src/lib/recurrence.ts nthOccurrence), and not after the plan's
+        // `until`: exactly one valid date, so one id, per instalment.
+        function emiDateOk(d, tpl) {
+          let y = int(d.date[0:4]);
+          let m = int(d.date[5:7]);
+          let day = int(tpl.date[8:10]);
+          let last = lastDayOf(y, m);
+          return isoDate(d.date) && isoDate(tpl.date)
+            && (y * 12 + m) - (int(tpl.date[0:4]) * 12 + int(tpl.date[5:7])) == d.emi.n - 1
+            && int(d.date[8:10]) == (day < last ? day : last)
+            && (!('until' in tpl.recurrence) || d.date <= tpl.recurrence.until);
+        }
+        function isPayoff(d) {
+          return 'emi' in d && d.emi.get('payoff', false) == true;
+        }
+        // An EMI instalment or pay-off skips its own approval (approvalFlagOk), so it must really
+        // belong to an EMI plan: the same total and months as the template, and a template that
+        // isn't still waiting for its OK (the app waits for every OK; this is the floor).
+        function emiPlanOk(d, tpl) {
+          return 'emi' in tpl && tpl.emi is map
+            && d.emi.total == tpl.emi.total && d.emi.months == tpl.emi.months
+            && (tpl.get('requiresApproval', false) != true || tpl.get('approvals', {}).size() > 0);
+        }
+        // A new copy of a repeating expense (anyone's catch-up, the template's author included).
+        // A phone with old data still sees a stopped or paid-off template as repeating, so the
+        // template must still repeat now. An EMI instalment is <templateId>_<date> on either
+        // authoring path, numbered 2…months, and at most one minor unit over total / months
+        // (instalments differ only by the odd paisa; written without division). The pay-off is an
+        // ordinary create by whoever taps it, after instalment 1 and at most what's left, while the
+        // plan still repeats; the same batch clears the template's schedule (get() reads the
+        // state before the batch, so it still sees `recurrence`).
+        function newCopyOk(d) {
+          let tpl = get(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data;
+          return !('emi' in d)
+            ? tpl.get('recurrence', null) != null
+            : emiPlanOk(d, tpl) && d.emi.n >= 2
+              && tpl.get('recurrence', null) != null
+              && (isPayoff(d)
+                // the pay-off ends the plan: the same batch clears the template's schedule; and it
+                // is at most what's left after n - 1 instalments of at least floor(total / months)
+                // (amount + (n - 1) * floor(total / months) <= total, times months to stay in ints)
+                ? (getAfter(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data.get('recurrence', null) == null
+                    && d.amount * tpl.emi.months + (d.emi.n - 1) * (tpl.emi.total - tpl.emi.total % tpl.emi.months) <= tpl.emi.total * tpl.emi.months)
+                : (isoDate(d.date) && expenseId == d.recurringFrom + '_' + d.date
+                    && d.emi.n <= d.emi.months
+                    && emiDateOk(d, tpl)
+                    && d.amount * tpl.emi.months <= tpl.emi.total + tpl.emi.months));
+        }
+        function copyRulesOk(d) {
+          return request.method != 'create' || !(d.get('recurringFrom', null) is string) || newCopyOk(d);
+        }
+        // What an approval threshold is judged on: an EMI plan (the template) by its total, since
+        // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount);
+        // validEmi keeps that total at least the template's own amount.
+        // An EMI plan (the template) moved: its start date, total or months changed, or it became
+        // an EMI. Instalments are dated from the template, so moving it back would let a fresh
+        // set of instalments in on the old OK: it counts as a money change (approvals reset, the
+        // mark is required above the threshold; src/lib/trust.ts emiPlanMoved). Clearing the
+        // schedule (Stop, the pay-off) is not a move, nor is the last date (Undo after Stop
+        // brings it back; copies are pinned by n <= months and emiDateOk either way).
+        function emiPlanMoved(before, after) {
+          return 'emi' in after && !(after.get('recurringFrom', null) is string)
+            && (after.get('date', null) != before.get('date', null)
+                || !('emi' in before)
+                || after.emi.total != before.emi.get('total', null)
+                || after.emi.months != before.emi.get('months', null));
+        }
+        function approvalAmountOf(d) {
+          return 'emi' in d && !(d.get('recurringFrom', null) is string) ? d.emi.total : d.amount;
+        }
+
         // Optional foreign-currency original (amount in its own minor units, locked FX rate).
         // amount/paidBy/splits stay in the group currency, so nothing else depends on it.
         function validOriginal(d) {
@@ -817,6 +927,9 @@ service cloud.firestore {
         function validExpense() {
           let d = request.resource.data;
           return (validAuthor() || isOccurrence())
+            && validEmi(d)
+            && planLinkKept(d)
+            && copyRulesOk(d)
             && validOriginal(d)
             && validReceipt(d)
             && validPhotos(d)
@@ -847,46 +960,46 @@ service cloud.firestore {
             && (request.method == 'create' || d.get('kind', null) == resource.data.get('kind', null));
         }
         // With group.requireApproval, an expense above its threshold (approvalThresholdOf) must
-        // carry requiresApproval when created or when its amount changes.
+        // carry requiresApproval when created; an EMI plan is judged on its total. A new EMI
+        // instalment or pay-off inherits the plan's OK instead of asking again.
         function approvalFlagOk() {
           let d = request.resource.data;
-          return !(approvalNeeded(groupDoc(groupId).data, d.amount)
-                   && (request.method == 'create' || d.amount != resource.data.amount))
+          return ('emi' in d && d.get('recurringFrom', null) is string)
+            || !approvalNeeded(groupDoc(groupId).data, approvalAmountOf(d))
             || d.get('requiresApproval', false) == true;
         }
-        // A normal edit can't touch anyone's flag or the trash fields, and may only remove
-        // approvals (the app clears them when the money changes); approving is its own write
-        // (isFlagOrApproval). It may drop requiresApproval only when the new amount no longer
-        // needs approval (at or below the threshold, or the group turned approval off): the
-        // expense then counts at once.
-        function trustFieldsKept() {
-          let before = resource.data;
-          let after = request.resource.data;
-          let approvals = after.get('approvals', {}).diff(before.get('approvals', {}));
-          return !after.diff(before).affectedKeys().hasAny(['dispute', 'deletedAt', 'deletedBy'])
-            && approvals.changedKeys().size() == 0
-            && approvals.addedKeys().size() == 0
-            && (before.get('requiresApproval', false) != true || after.get('requiresApproval', false) == true
-                || !approvalNeeded(groupDoc(groupId).data, after.amount));
-        }
-        // An amount change that still needs approval asks everyone again: approvals are reset to
-        // at most the editor's own. Except when the group has edit auto-approve and the expense
-        // was already marked: a change of at most editAutoApprove (either direction) keeps the
-        // approvals and the mark as they are.
-        function withinEditAutoApprove(g, before, after) {
-          return 'editAutoApprove' in g
-            && before.get('requiresApproval', false) == true
-            && after.amount - before.amount <= g.editAutoApprove
-            && before.amount - after.amount <= g.editAutoApprove;
-        }
-        function approvalsResetOk() {
+        // An edit's approval checks, worked out once (an EMI template's edit is near the rules'
+        // 1000-expression limit otherwise):
+        //  - it can't touch anyone's flag or the trash fields, and may only remove approvals (the
+        //    app clears them when the money changes); approving is its own write (isFlagOrApproval);
+        //  - a money change (the amount, an EMI plan's total, or a moved plan: emiPlanMoved) that
+        //    needs approval must carry requiresApproval, which may be dropped only when the new
+        //    amount no longer needs approval (at or below the threshold, or approval turned off);
+        //  - such a change asks everyone again: approvals are reset to at most the editor's own,
+        //    except when the group has edit auto-approve and the expense was already marked: an
+        //    amount change of at most editAutoApprove (either direction, never a moved plan) keeps
+        //    the approvals and the mark as they are.
+        function approvalEditOk() {
           let g = groupDoc(groupId).data;
           let before = resource.data;
           let after = request.resource.data;
-          return after.amount == before.amount
-            || !approvalNeeded(g, after.amount)
-            || withinEditAutoApprove(g, before, after)
-            || after.get('approvals', {}).keys().hasOnly([uid()]);
+          let approvals = after.get('approvals', {}).diff(before.get('approvals', {}));
+          let amountBefore = approvalAmountOf(before);
+          let amountAfter = approvalAmountOf(after);
+          let moved = emiPlanMoved(before, after);
+          let needed = approvalNeeded(g, amountAfter);
+          let marked = after.get('requiresApproval', false) == true;
+          let wasMarked = before.get('requiresApproval', false) == true;
+          return !after.diff(before).affectedKeys().hasAny(['dispute', 'deletedAt', 'deletedBy'])
+            && approvals.changedKeys().size() == 0
+            && approvals.addedKeys().size() == 0
+            && (!needed || marked || (amountAfter == amountBefore && !moved))
+            && (!wasMarked || marked || !needed)
+            && (!needed
+                || (after.amount == before.amount && amountAfter == amountBefore && !moved)
+                || ('editAutoApprove' in g && wasMarked && !moved
+                    && amountAfter - amountBefore <= g.editAutoApprove && amountBefore - amountAfter <= g.editAutoApprove)
+                || after.get('approvals', {}).keys().hasOnly([uid()]));
         }
         // Flag / resolve / approve: only the caller's own key in `dispute` and `approvals`,
         // and nothing else in the document.
@@ -922,14 +1035,26 @@ service cloud.firestore {
           return request.resource.data.get('updatedBy', '') == uid()
             // Except a repeating expense's schedule moving on: any member's app advances
             // recurrence.nextDate when it adds the next copies. Nobody edited anything, and no
-            // money changes, so it leaves the editor as it was.
-            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recurrence']);
+            // money changes, so it leaves the editor as it was. It can't start a stopped or
+            // paid-off schedule again (a phone with old data would otherwise write it back).
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recurrence'])
+                && (resource.data.get('recurrence', null) != null || request.resource.data.get('recurrence', null) == null));
+        }
+
+        // A paid-off EMI has ended for good: no write may put its template's schedule back (an edit
+        // that names its editor, the Undo after Stop, a schedule-only write), or catch-up would add
+        // instalments after the pay-off. Only looked up when `recurrence` comes back on an EMI template.
+        function noEmiRestart() {
+          let after = request.resource.data;
+          return !('emi' in after) || after.get('recurringFrom', null) is string
+            || after.get('recurrence', null) == null || resource.data.get('recurrence', null) != null
+            || !exists(/databases/$(database)/documents/groups/$(groupId)/expenses/$(expenseId + '_payoff'));
         }
 
         allow create: if isGroupMember(groupId) && writesOpen() && groupLive(groupId) && validExpense() && noTrustFieldsOnCreate() && approvalFlagOk()
           && !('updatedBy' in request.resource.data);
         allow update: if isGroupMember(groupId) && writesOpen() && groupLive(groupId)
-          && ((validExpense() && trustFieldsKept() && approvalFlagOk() && approvalsResetOk() && editorRecorded()) || isTrashChange() || isFlagOrApproval());
+          && ((validExpense() && approvalEditOk() && editorRecorded() && noEmiRestart()) || isTrashChange() || isFlagOrApproval());
         allow delete: if isGroupMember(groupId) && writesOpen() && canPurge();
 
         // Comment thread on an expense. Comments are immutable; only the author can

@@ -11,16 +11,20 @@ import {
   countedSettlements,
   countedExpenses,
   daysLeftInTrash,
+  editAutoApprovedFor,
   expiredTrash,
   flaggableAs,
   isDisputed,
   isPending,
   liveItems,
+  emiPlanMoved,
   expenseEditPatch,
+  moneyChanged,
   needsApproval,
   pendingApprovers,
   prepareExpenseSave,
   prepareOccurrence,
+  preparePayOff,
   prepareSettlementSave,
   thresholdOf,
   trashedItems,
@@ -372,5 +376,131 @@ describe('trashEntry', () => {
     expect(trashEntry(null)).toEqual({ kind: 'loading' })
     expect(trashEntry({ expenses: [], settlements: [] })).toEqual({ kind: 'empty' })
     expect(trashEntry({ expenses: [1, 2], settlements: [3] })).toEqual({ kind: 'items', count: 3 })
+  })
+})
+
+describe('EMI approval is judged on the total', () => {
+  const g50 = { ...group, approvalThreshold: 50000 }
+  const emiTpl = (over: Partial<Expense> = {}) =>
+    exp({
+      amount: 10000,
+      paidBy: { a: 10000 },
+      splits: { a: 5000, b: 5000 },
+      recurrence: { freq: 'monthly', nextDate: '2026-11-01' },
+      emi: { total: 120000, months: 12, n: 1 },
+      ...over,
+    })
+  it('a template whose instalment is small but total is above the threshold needs an OK', () => {
+    expect(prepareExpenseSave(undefined, emiTpl(), g50, 'ua').requiresApproval).toBe(true)
+    // An ordinary expense of the same amount does not.
+    expect(prepareExpenseSave(undefined, emiTpl({ emi: undefined }), g50, 'ua').requiresApproval).toBeUndefined()
+  })
+  it('an instalment copy never needs its own OK', () => {
+    const copy = { ...emiTpl({ amount: 60000, paidBy: { a: 60000 }, splits: { a: 30000, b: 30000 } }), recurringFrom: 'e', recurrence: undefined }
+    expect(prepareOccurrence({ ...copy, emi: { total: 120000, months: 12, n: 2 } }, g50).requiresApproval).toBeUndefined()
+  })
+  it("a pay-off is a new expense by whoever taps it, with no OK of its own and nothing of the template's trust or photos", () => {
+    const tpl = emiTpl({
+      requiresApproval: true,
+      approvals: { ub: true },
+      dispute: { ub: { byUid: 'ub', memberId: 'b', reason: 'x', at: 1 } },
+      updatedBy: 'ub',
+      receiptUrl: 'https://x/r.jpg',
+      receiptPath: 'receipts/g/r.jpg',
+      photos: [{ path: 'receipts/g/p.jpg', at: 1 }],
+      deletedAt: 3,
+      deletedBy: 'ub',
+    })
+    const payoff = {
+      ...tpl,
+      id: 'e_payoff',
+      recurringFrom: 'e',
+      recurrence: undefined,
+      amount: 110000,
+      emi: { total: 120000, months: 12, n: 2, payoff: true as const },
+    }
+    const out = preparePayOff(payoff, 'uc')
+    expect(out.createdBy).toBe('uc')
+    for (const k of ['requiresApproval', 'approvals', 'dispute', 'updatedBy', 'receiptUrl', 'receiptPath', 'photos', 'deletedAt', 'deletedBy', 'recurrence'])
+      expect(out).not.toHaveProperty(k)
+    expect(out.emi).toEqual({ total: 120000, months: 12, n: 2, payoff: true })
+  })
+  it('changing the total or the months resets approvals, as any money edit', () => {
+    const prev = emiTpl({ requiresApproval: true, approvals: { ub: true } })
+    const months = prepareExpenseSave(prev, emiTpl({ emi: { total: 120000, months: 6, n: 1 } }), g50, 'ua')
+    expect(months.requiresApproval).toBe(true)
+    expect(months.approvals).toBeUndefined()
+    const total = prepareExpenseSave(prev, emiTpl({ emi: { total: 120001, months: 12, n: 1 } }), g50, 'ua')
+    expect(total.approvals).toBeUndefined()
+    // A description edit keeps them.
+    expect(prepareExpenseSave(prev, emiTpl({ description: 'Phone' }), g50, 'ua').approvals).toEqual({ ub: true })
+    // The patch that writes the edit clears them too.
+    expect(expenseEditPatch(prev, months).approvals).toBeNull()
+  })
+  it('an edit that brings the total under the threshold clears the mark', () => {
+    const prev = emiTpl({ requiresApproval: true })
+    expect(prepareExpenseSave(prev, emiTpl({ emi: { total: 40000, months: 12, n: 1 } }), g50, 'ua').requiresApproval).toBeUndefined()
+  })
+  it('moving the plan (its date or last date) asks for the OK again, as a money change', () => {
+    const prev = emiTpl({ date: '2026-10-01', requiresApproval: true, approvals: { ub: true, ua: true } })
+    const moved = emiTpl({ date: '2025-10-01' })
+    expect(emiPlanMoved(prev, moved)).toBe(true)
+    expect(moneyChanged(prev, moved)).toBe(true)
+    const out = prepareExpenseSave(prev, moved, g50, 'uc')
+    expect(out.requiresApproval).toBe(true)
+    expect(out.approvals).toBeUndefined()
+    // the editor's own approval stays, as for any money edit
+    expect(prepareExpenseSave(prev, moved, g50, 'ua').approvals).toEqual({ ua: true })
+    expect(expenseEditPatch(prev, out).approvals).toBeNull()
+    // even when edit auto-approve would keep the approvals for an amount change this small
+    expect(expenseEditPatch(prev, out, { keepApprovals: true }).approvals).toBeNull()
+    const autoG = { ...g50, editAutoApprove: 1000 }
+    expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG, 'uc').approvals).toBeUndefined()
+  })
+  it('edit auto-approve (and its activity line) is judged on the plan’s total, never for a moved plan', () => {
+    const autoG = { ...g50, editAutoApprove: 1000 }
+    const prev = emiTpl({ date: '2026-10-01', requiresApproval: true, approvals: { ub: true } })
+    // The total moves by 12, within the 1,000 allowed, but a new total moves the plan: never auto-approved.
+    const small = emiTpl({ date: '2026-10-01', emi: { total: 120012, months: 12, n: 1 } })
+    expect(editAutoApprovedFor(prev, small, autoG)).toBe(false) // a new total is a moved plan
+    // Instalment 1 edited by a paisa with the same plan: the plan's total didn't change, so nothing was auto-approved.
+    const instalment = emiTpl({ date: '2026-10-01', amount: 10001, paidBy: { a: 10001 }, splits: { a: 5001, b: 5000 } })
+    expect(editAutoApprovedFor(prev, instalment, autoG)).toBe(false)
+    // The date moved with an amount change inside the allowance: never auto-approved.
+    expect(editAutoApprovedFor(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG)).toBe(false)
+    // An ordinary expense still is, on its own amount.
+    const plainPrev = exp({ amount: 60000, paidBy: { a: 60000 }, splits: { a: 30000, b: 30000 }, requiresApproval: true })
+    expect(editAutoApprovedFor(plainPrev, exp({ amount: 60500, paidBy: { a: 60500 }, splits: { a: 30250, b: 30250 } }), autoG)).toBe(true)
+  })
+  it('a new last date alone is not a move: copies are pinned by n <= months and the date check', () => {
+    const prev = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' } })
+    expect(emiPlanMoved(prev, { ...prev, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2028-09-01' } })).toBe(false)
+  })
+  it('Undo after Stop (the schedule comes back) is not a move and keeps the approvals', () => {
+    const running = emiTpl({
+      date: '2026-10-01',
+      requiresApproval: true,
+      approvals: { ub: true, uc: true },
+      recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' },
+    })
+    const stopped = { ...running, recurrence: undefined }
+    expect(emiPlanMoved(stopped, running)).toBe(false)
+    expect(moneyChanged(stopped, running)).toBe(false)
+    expect(prepareExpenseSave(stopped, running, g50, 'ua').approvals).toEqual({ ub: true, uc: true })
+    expect(expenseEditPatch(stopped, running).approvals).toBeUndefined()
+  })
+  it('a moved plan above the threshold is marked even if it was not before', () => {
+    const prev = emiTpl({ date: '2026-10-01' })
+    expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01' }), g50, 'ua').requiresApproval).toBe(true)
+  })
+  it('stopping, paying off or describing a plan, or moving an instalment or an ordinary repeat, is not a move', () => {
+    const prev = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' } })
+    expect(emiPlanMoved(prev, { ...prev, recurrence: undefined })).toBe(false)
+    expect(emiPlanMoved(prev, { ...prev, recurrence: { freq: 'monthly', nextDate: '2027-01-01', until: '2027-09-01' } })).toBe(false)
+    expect(emiPlanMoved(prev, { ...prev, description: 'Phone' } as Expense)).toBe(false)
+    expect(emiPlanMoved({ ...prev, recurringFrom: 'e' }, { ...prev, recurringFrom: 'e', date: '2026-12-01' })).toBe(false)
+    expect(emiPlanMoved({ ...prev, emi: undefined }, { ...prev, emi: undefined, date: '2025-10-01' })).toBe(false)
+    const plain = exp({ approvals: { ub: true }, requiresApproval: true })
+    expect(prepareExpenseSave(plain, exp({ date: '2025-01-01' }), group, 'ua').approvals).toEqual({ ub: true })
   })
 })

@@ -6,6 +6,13 @@ Release (`.github/workflows/release.yml`). Fixes are x.y.Z, new features x.Y.0, 
 
 ## Unreleased
 
+## 10.0.0 — December 2026
+
+- EMI: pay for something in equal monthly instalments. EMI is its own choice at the top of Add expense, between Money spent and Money received: enter the Total (interest and fees included), tap 3, 6, 12 or 24 months (or Other), and the plan and a bar of its months show under it; each instalment is added on the same day every month when anyone opens the app, a past start date adds the months already due, Pay off the rest now ends it early with one last instalment (a paid-off plan can't start repeating again), and anyone asked for their OK sees the whole plan's total. EMI amounts show whole rupees without “.00”. Before, an EMI meant a monthly repeat with an end date you worked out yourself, and a total that didn't divide evenly never added up.
+- Help: How EMIs work, a new picture in How it works, second after What Split Now does. A ₹60,000 phone on EMI is a battery of 12 bars: each month you pay the instalment, one bar charges and the others' shares of it count in balances; Pay off the rest now fills the rest in one go, and the plan shows it paid off in 4 instalments. Pay for something in EMIs now walks through EMI at the top of Add expense instead of More and Repeat, with a fresh screenshot, the Months chips and Stop beside Pay off. Both have a battery icon (the bolt is Quick add's) and are hidden while an admin has EMI switched off.
+
+- EMI, finer points: a deleted instalment can't be restored once its plan was changed or paid off, since it would make the plan add up wrong (a message says why); an instalment edited up makes the last one smaller, so the plan never adds more than its total; Approve on an EMI names your share a month, the Inbox shows the plan's total instead of one instalment, and an equal split shows one amount each a month even when instalment 1 doesn't split to the paisa; an EMI paid by several people reopens with exactly what each typed towards the total, and error messages in a private group name the expense by its words.
+
 ## 9.9.0 — October 2026
 
 - Voice with AI on iPhone and iPad: AI records on its own, with no words shown live while you talk (as on Android). iOS gives the microphone to one listener at a time, and running both risked a silent recording and no words at all.

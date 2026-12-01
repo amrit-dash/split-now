@@ -1,32 +1,31 @@
 import { useEffect, useState } from 'react'
 import { Repeat, SlidersHorizontal } from 'lucide-react'
-import type { Expense, RecurrenceFreq } from '@/types'
-import { FREQ_LABEL } from '@/lib/recurrence'
+import type { Expense } from '@/types'
 import { formatDate } from '@/lib/locale'
-import { buildRecurrence, REPEAT_OPTIONS, type Action, type Draft, type Errors } from '@/lib/expense-draft'
+import { buildRecurrence, REPEAT_LABEL, REPEAT_OPTIONS, repeatSummary, type Action, type Draft, type Errors } from '@/lib/expense-draft'
 import { Collapsible } from '@/components/Collapsible'
 import { DateField } from '@/components/DateField'
 import { Select } from '@/components/Select'
 import { HintText, useShows } from '@/components/Hint'
 
-/** Repeat and notes, folded away until needed; the summary line says what is set. */
+/**
+ * Repeat and notes, folded away until needed; the summary line says what is set. An EMI is picked
+ * at the top of the form and its plan sits under the Total, so here it hides Repeat (notes only)
+ * and the folded summary still says "EMI · 12 months".
+ */
 export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; dispatch: (a: Action) => void; existing?: Expense; errors: Errors }) {
   const isOccurrence = !!existing?.recurringFrom
-  const repeats = draft.repeat !== 'never'
-  const summary = [
-    isOccurrence ? '' : repeats ? `Repeats ${FREQ_LABEL[draft.repeat as RecurrenceFreq].toLowerCase()}` : 'Doesn’t repeat',
-    draft.notes.trim() ? 'Has notes' : 'No notes',
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const emi = draft.repeat === 'emi'
+  const repeats = draft.repeat !== 'never' && !emi
+  const summary = [repeatSummary(draft, isOccurrence), draft.notes.trim() ? 'Has notes' : 'No notes'].filter(Boolean).join(' · ')
   const next = repeats ? buildRecurrence(draft.repeat, draft.date, draft.until, existing)?.nextDate : undefined
   // The Minimal look shows just the title while folded; the summary is a nicety.
   const showSummary = useShows(2)
-  const [open, setOpen] = useState(!!(existing?.recurrence || draft.notes.trim()))
-  // A problem with the end date must be visible, so the card opens itself.
+  const [open, setOpen] = useState(!!((existing?.recurrence && !existing.emi) || draft.notes.trim()))
+  // A problem with the end date or the repeat must be visible, so the card opens itself.
   useEffect(() => {
-    if (errors.until) setOpen(true)
-  }, [errors.until])
+    if (errors.until || (errors.repeat && !emi)) setOpen(true)
+  }, [errors.until, errors.repeat, emi])
   return (
     <Collapsible
       title="More"
@@ -36,7 +35,7 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
       onOpenChange={setOpen}
       testId="more-card"
     >
-      {!isOccurrence && (
+      {!isOccurrence && !emi && (
         <>
           <div className={`grid gap-3 ${repeats ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div className="min-w-0">
@@ -48,7 +47,7 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
                 aria-label="Repeat"
                 value={draft.repeat}
                 onChange={(v) => dispatch({ type: 'repeat', repeat: v })}
-                options={REPEAT_OPTIONS.map((f) => ({ value: f, label: f === 'never' ? 'Never' : FREQ_LABEL[f] }))}
+                options={REPEAT_OPTIONS.map((f) => ({ value: f, label: REPEAT_LABEL[f] }))}
               />
             </div>
             {repeats && (
@@ -73,6 +72,11 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
               </div>
             )}
           </div>
+          {errors.repeat && (
+            <p role="alert" className="neg mt-1 text-sm">
+              {errors.repeat}
+            </p>
+          )}
           {repeats && (
             <HintText
               className="mt-3 text-xs text-muted"
@@ -85,7 +89,7 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
           )}
         </>
       )}
-      <div className={isOccurrence ? '' : 'mt-3'}>
+      <div className={isOccurrence || emi ? '' : 'mt-3'}>
         <label htmlFor="expense-notes" className="label">
           Notes
         </label>

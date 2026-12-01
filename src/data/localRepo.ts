@@ -24,8 +24,8 @@ import {
   settlementActivity,
   type NewActivity,
 } from '@/lib/activity'
-import { editAutoApproved } from '@/lib/approval'
-import { prepareExpenseSave, prepareImportedSettlement, prepareOccurrence } from '@/lib/trust'
+import { editAutoApprovedFor, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff } from '@/lib/trust'
+import { EMI_ENDED, emiRestoreRefusal, payOffRefusal } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -809,13 +809,13 @@ export function createLocalRepo(): Repo {
         const item = openItems()[opts.claim]
         const claimedBy = item?.expenseId ? state.expenses[item.expenseId] : undefined
         if (!item || (item.status === 'claimed' && claimedBy && !claimedBy.deletedAt))
-          return refuse(`Saving “${e.description}”`, 'Someone has already claimed this')
+          return refuse(`Saving “${opts.description ?? e.description}”`, 'Someone has already claimed this')
         const now = Date.now()
         openItems()[opts.claim] = { ...item, status: 'claimed', expenseId: e.id, claimedBy: actor(), claimedAt: now, updatedAt: now }
       }
       const g = state.groups[e.groupId]
       const next = prepareExpenseSave(prev, e, g, actor())
-      const autoApproved = !!prev && !!g && editAutoApproved({ group: g, before: prev, after: next })
+      const autoApproved = !!prev && !!g && editAutoApprovedFor(prev, next, g)
       state.expenses[e.id] = next
       if (!prev) unarchiveFor(e.groupId, expenseMemberIds(next))
       else edited(e.groupId, prev, next)
@@ -837,6 +837,12 @@ export function createLocalRepo(): Repo {
       if (inTrash(groupId, 'Restoring expense')) return
       const e = state.expenses[id]
       if (!e?.deletedAt) return
+      // An EMI instalment from a plan that changed or was paid off since would make the plan add up wrong (as firebaseRepo).
+      const why = emiRestoreRefusal(
+        e,
+        Object.values(state.expenses).filter((x) => x.groupId === groupId),
+      )
+      if (why) throw new Error(why)
       const { deletedAt: _t, deletedBy: _b, ...rest } = e
       state.expenses[id] = rest
       edited(groupId, e, rest)
@@ -1077,6 +1083,27 @@ export function createLocalRepo(): Repo {
       for (const o of occurrences) state.expenses[o.id] = prepareOccurrence(o, state.groups[o.groupId] ?? {})
       state.expenses[template.id] = { ...current, recurrence: template.recurrence }
       if (occurrences.length) touch(template.groupId)
+      commit()
+    },
+
+    async payOffEmi(template, occurrences, payoff, opts) {
+      const context = `Paying off “${opts?.description ?? template.description}”`
+      if (inTrash(template.groupId, context)) return
+      const current = state.expenses[template.id]
+      // The checks firestore.rules makes, before anything is written (as firebaseRepo does):
+      // the plan still runs, the pay-off is within what's left of the total, one per plan.
+      const why = payOffRefusal(current, payoff)
+      if (why) throw new Error(why)
+      const next = preparePayOff(payoff, actor())
+      if (state.expenses[next.id]) throw new Error(EMI_ENDED)
+      const g = state.groups[template.groupId] ?? {}
+      for (const o of occurrences) if (!state.expenses[o.id]) state.expenses[o.id] = prepareOccurrence(o, g)
+      state.expenses[next.id] = next
+      const { recurrence: _r, ...ended } = current
+      state.expenses[template.id] = { ...ended, updatedAt: Date.now(), updatedBy: actor() }
+      unarchiveFor(template.groupId, expenseMemberIds(next))
+      log(template.groupId, expenseSaveActivity(undefined, next, ctx(template.groupId, next)))
+      touch(template.groupId)
       commit()
     },
 

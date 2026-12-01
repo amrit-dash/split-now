@@ -103,10 +103,18 @@ import {
   settlementActivity,
   type NewActivity,
 } from '@/lib/activity'
-import { editAutoApproved } from '@/lib/approval'
 import { CAPTURES_SHOWN_DAYS } from '@/lib/capture'
 import { EMPTY_INBOX_STATE, parseInboxState } from '@/lib/inbox'
-import { expenseEditPatch, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, prepareSettlementSave } from '@/lib/trust'
+import {
+  editAutoApprovedFor,
+  expenseEditPatch,
+  prepareExpenseSave,
+  prepareImportedSettlement,
+  prepareOccurrence,
+  preparePayOff,
+  prepareSettlementSave,
+} from '@/lib/trust'
+import { emiRestoreRefusal, payOffRefusal } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -1195,7 +1203,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       const [prev, group] = await Promise.all([opts?.isNew ? undefined : latest<Expense>(r), cachedGroup(e.groupId)])
       const next = prepareExpenseSave(prev, { ...e, receiptPath: e.receiptPath ?? storagePathFromUrl(e.receiptUrl) }, group, me())
       // An amount change within the group's edit auto-approve keeps everyone's approvals (and says so in the activity).
-      const autoApproved = !!prev && !!group && editAutoApproved({ group, before: prev, after: next })
+      const autoApproved = !!prev && !!group && editAutoApprovedFor(prev, next, group)
       const batch = writeBatch(db)
       if (!prev) batch.set(r, next)
       else {
@@ -1219,7 +1227,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
         e.groupId,
         expenseSaveActivity(prev, next, await actCtx(e.groupId, next, group), { autoApprovedWithin: autoApproved ? group?.editAutoApprove : undefined }),
       )
-      fire(batch, `Saving “${e.description}”`)
+      fire(batch, `Saving “${opts?.description ?? e.description}”`)
     },
     async deleteExpense(groupId, id) {
       const r = expenseRef(groupId, id)
@@ -1235,6 +1243,17 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
     async restoreExpense(groupId, id) {
       const r = expenseRef(groupId, id)
       const e = await cached<Expense>(r)
+      // An EMI instalment from a plan that changed or was paid off since would make the plan add up wrong.
+      if (e?.emi && e.recurringFrom) {
+        // The plan as this device has it: the template and every part of it (copies and pay-off).
+        const from = e.recurringFrom
+        const parts = await getDocsFromCache(query(collection(db, 'groups', groupId, 'expenses'), where('recurringFrom', '==', from)))
+          .then((s) => s.docs.map((d) => ({ ...(d.data() as Expense), id: d.id, groupId })))
+          .catch(() => [] as Expense[])
+        const template = await cached<Expense>(expenseRef(groupId, from))
+        const why = emiRestoreRefusal(e, template ? [template, ...parts] : parts)
+        if (why) throw new Error(why)
+      }
       const batch = writeBatch(db)
       batch.update(r, { deletedAt: deleteField(), deletedBy: deleteField() })
       batch.update(groupRef(groupId), { updatedAt: Date.now() })
@@ -1275,7 +1294,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       }
       for (const f of files) deleteFileLater(f)
     },
-    async flagExpense(group, e, reason) {
+    async flagExpense(group, e, reason, opts) {
       const memberId = Object.entries(group.members).find(([, m]) => m.uid === me())?.[0]
       if (!memberId) throw new Error('You are not a member of this group')
       const text = reason.trim().slice(0, 500) || 'Something looks wrong'
@@ -1283,7 +1302,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       // Only our own key in the map changes (rules: diff().affectedKeys() == [uid]).
       batch.update(expenseRef(group.id, e.id), new FieldPath('dispute', me()), { byUid: me(), memberId, reason: text, at: Date.now() })
       log(batch, group.id, disputeActivity('disputed', e, await actCtx(group.id, e, group), text))
-      fire(batch, `Flagging “${e.description}”`)
+      fire(batch, `Flagging “${opts?.description ?? e.description}”`)
     },
     async resolveFlag(group, e) {
       const batch = writeBatch(db)
@@ -1291,11 +1310,11 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       log(batch, group.id, disputeActivity('resolved', e, await actCtx(group.id, e, group)))
       fire(batch, 'Resolving flag')
     },
-    async approveExpense(group, e) {
+    async approveExpense(group, e, opts) {
       const batch = writeBatch(db)
       batch.update(expenseRef(group.id, e.id), new FieldPath('approvals', me()), true)
       log(batch, group.id, disputeActivity('approved', e, await actCtx(group.id, e, group)))
-      fire(batch, `Approving “${e.description}”`)
+      fire(batch, `Approving “${opts?.description ?? e.description}”`)
     },
     attachReceipt(groupId, expenseId, file, opts) {
       if (!online()) return false
@@ -1460,7 +1479,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       return watchList(query(activityCol(groupId), where('targetId', '==', targetId)), entries, cb, 'Loading history')
     },
 
-    async saveRecurringOccurrences(template, occurrences) {
+    async saveRecurringOccurrences(template, occurrences, opts) {
       const group = (await cachedGroup(template.groupId)) ?? {}
       const batch = writeBatch(db)
       for (const o of occurrences) batch.set(doc(db, 'groups', o.groupId, 'expenses', o.id), prepareOccurrence(o, group))
@@ -1468,7 +1487,27 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       // whole batch fails if the template was deleted meanwhile.
       batch.update(doc(db, 'groups', template.groupId, 'expenses', template.id), { recurrence: template.recurrence ?? deleteField() })
       if (occurrences.length) batch.update(groupRef(template.groupId), { updatedAt: Date.now() })
-      fire(batch, `Adding recurring “${template.description}”`)
+      fire(batch, `Adding recurring “${opts?.description ?? template.description}”`)
+    },
+
+    async payOffEmi(template, occurrences, payoff, opts) {
+      const r = expenseRef(template.groupId, template.id)
+      const [stored, group] = await Promise.all([latest<Expense>(r), cachedGroup(template.groupId)])
+      // Refused before anything is written: the batch is fire-and-forget, so a pay-off the rules
+      // turn down (an instalment edited down) would otherwise show as done first.
+      const why = payOffRefusal(stored, payoff)
+      if (why) throw new Error(why)
+      const batch = writeBatch(db)
+      for (const o of occurrences) batch.set(expenseRef(o.groupId, o.id), prepareOccurrence(o, group ?? {}))
+      const next = preparePayOff(payoff, me())
+      batch.set(expenseRef(next.groupId, next.id), next)
+      // An edit by whoever taps it (the rules want the editor named); amount, date and plan stay.
+      batch.update(r, { recurrence: deleteField(), updatedAt: Date.now(), updatedBy: me() })
+      batch.update(groupRef(template.groupId), { updatedAt: Date.now() })
+      log(batch, template.groupId, expenseSaveActivity(undefined, next, await actCtx(template.groupId, next, group)))
+      // Bringing the group back for the people in the pay-off (localRepo's unarchiveFor) is the
+      // onExpenseCreated trigger's job here, as for every new expense: the client never writes it.
+      fire(batch, `Paying off “${opts?.description ?? template.description}”`)
     },
 
     async bulkImport(groupId, expenses, settlements) {

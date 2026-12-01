@@ -4,6 +4,7 @@ import { getVaultKey, onVaultChange } from '@/lib/vault-keys'
 import { openBytes, sealBytes, type VaultKey } from '@/lib/vault-crypto'
 import { CAPS, sealChat, sealComment, sealExpense, sealOpenItem, sealReason, sealSettlement } from '@/lib/vault-fields'
 import { openProfileCopy, sealField, sealProfileCopy } from '../../shared/vault-convert'
+import { mayHaveTokens, openOnce } from '@/lib/vault-open'
 
 /*
  * Private groups on the way in (docs/VAULT.md): every write that carries a private group's words
@@ -45,6 +46,9 @@ export function withVault(inner: Repo): Repo {
     if (vaults.has(groupId)) throw new Error(LOCKED_WRITE)
     return null
   }
+  /** An expense's description as a person reads it: a token opened with the group's key, or shown locked. */
+  const plainDescription = async (e: Pick<Expense, 'groupId' | 'description'>) =>
+    mayHaveTokens(e.description) ? await openOnce(e.groupId, e.description) : e.description
   /** A photo sealed with `k` before it leaves the phone. */
   const sealer = (k: VaultKey) => async (b: Blob) => new Blob([(await sealBytes(k, new Uint8Array(await b.arrayBuffer()))) as BlobPart], { type: 'image/jpeg' })
   // Opened photos, by group and path, until the group locks (the bytes stay sealed in Storage).
@@ -152,27 +156,43 @@ export function withVault(inner: Repo): Repo {
     decideMerge: (group: Group, requestId: string, approve: boolean) => inner.decideMerge(raw(group), requestId, approve),
     saveExpense: async (e: Expense, opts?: Parameters<Repo['saveExpense']>[1]) => {
       const k = keyFor(e.groupId)
-      return inner.saveExpense(k ? await sealExpense(k, e) : e, opts)
+      // An error names it by the words as typed, never by the token they're sealed into.
+      return inner.saveExpense(k ? await sealExpense(k, e) : e, k ? { ...opts, description: opts?.description ?? (await plainDescription(e)) } : opts)
     },
-    saveRecurringOccurrences: async (template: Expense, occurrences: Expense[]) => {
+    saveRecurringOccurrences: async (template: Expense, occurrences: Expense[], opts?: { description?: string }) => {
       // Catch-up copies the stored template (its tokens as they are); sealing keeps tokens unchanged.
+      // An error names it by its words opened (or shown locked), never by the token.
+      const description = opts?.description ?? (await plainDescription(template))
       const k = getVaultKey(template.groupId)
-      if (!k) return inner.saveRecurringOccurrences(template, occurrences)
-      return inner.saveRecurringOccurrences(await sealExpense(k, template), await Promise.all(occurrences.map((o) => sealExpense(k, o))))
+      if (!k) return inner.saveRecurringOccurrences(template, occurrences, { description })
+      return inner.saveRecurringOccurrences(await sealExpense(k, template), await Promise.all(occurrences.map((o) => sealExpense(k, o))), { description })
     },
-    flagExpense: async (group: Group, expense: Expense, reason: string) => {
+    payOffEmi: async (template: Expense, occurrences: Expense[], payoff: Expense, opts?: { description?: string }) => {
+      // Sealed like the catch-up's: the template, the instalments due and the pay-off. The screen
+      // hands over the opened template, so its description is what an error names it by.
+      const description = opts?.description ?? (await plainDescription(template))
+      const k = keyFor(template.groupId)
+      if (!k) return inner.payOffEmi(template, occurrences, payoff, { description })
+      const seal = (e: Expense) => sealExpense(k, e)
+      return inner.payOffEmi(await seal(template), await Promise.all(occurrences.map(seal)), await seal(payoff), { description })
+    },
+    flagExpense: async (group: Group, expense: Expense, reason: string, opts?: { description?: string }) => {
       const k = keyFor(group.id)
       return k
-        ? inner.flagExpense(raw(group), await sealExpense(k, expense), (await sealReason(k, reason)) ?? reason)
-        : inner.flagExpense(group, expense, reason)
+        ? inner.flagExpense(raw(group), await sealExpense(k, expense), (await sealReason(k, reason)) ?? reason, {
+            description: opts?.description ?? (await plainDescription(expense)),
+          })
+        : inner.flagExpense(group, expense, reason, opts)
     },
     resolveFlag: async (group: Group, expense: Expense) => {
       const k = keyFor(group.id)
       return inner.resolveFlag(raw(group), k ? await sealExpense(k, expense) : expense)
     },
-    approveExpense: async (group: Group, expense: Expense) => {
+    approveExpense: async (group: Group, expense: Expense, opts?: { description?: string }) => {
       const k = keyFor(group.id)
-      return inner.approveExpense(raw(group), k ? await sealExpense(k, expense) : expense)
+      return k
+        ? inner.approveExpense(raw(group), await sealExpense(k, expense), { description: opts?.description ?? (await plainDescription(expense)) })
+        : inner.approveExpense(group, expense, opts)
     },
     saveSettlement: async (s: Settlement, opts?: Parameters<Repo['saveSettlement']>[1]) => {
       const k = keyFor(s.groupId)
