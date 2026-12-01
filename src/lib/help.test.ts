@@ -166,6 +166,7 @@ describe('the step player and the front page', () => {
     const g = guideLayout(CHAPTERS, SECTIONS)
     expect(g.stories.map((s) => s.id)).toEqual([
       'how-it-works',
+      'how-emi-works',
       'balances-explained',
       'simplify-explained',
       'splits-add-up',

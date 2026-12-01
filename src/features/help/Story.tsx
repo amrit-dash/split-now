@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AdvancedRocketIcon, SimpleModeIcon } from '@/components/icons'
 import { ProPill, ProRing } from '@/components/ProBadge'
+import { CHARGE_BEATS, CHARGE_STORY, chargeLine, chargeMonth, chargePayoff, chargePercent, chargePlanLine, chargeSegment } from '@/lib/charge-story'
 import type { StoryKind } from '@/lib/help'
 import './help-motion.css'
 
@@ -84,9 +85,24 @@ const ambient = (animation: string): CSSProperties => ({ animation })
 // ---- Shared parts ------------------------------------------------------------------------------
 
 /** Something placed by its centre, in stage px. */
-function At({ x, y, children, style, className = '' }: { x: number; y: number; children: ReactNode; style?: CSSProperties; className?: string }) {
+function At({
+  x,
+  y,
+  children,
+  style,
+  className = '',
+  part,
+}: {
+  x: number
+  y: number
+  children: ReactNode
+  style?: CSSProperties
+  className?: string
+  part?: string
+}) {
+  // `part` names a piece of the picture for the layout checks (help pictures keep clear of each other and the edges)
   return (
-    <div className={`absolute -translate-x-1/2 -translate-y-1/2 ${className}`} style={{ left: x, top: y, ...style }}>
+    <div className={`absolute -translate-x-1/2 -translate-y-1/2 ${className}`} style={{ left: x, top: y, ...style }} data-part={part}>
       {children}
     </div>
   )
@@ -2050,6 +2066,313 @@ const Pro: View = ({ beat }) => {
   )
 }
 
+// ---- How EMIs work: a phone charging one bar a month ------------------------------------------------
+
+/*
+ * An EMI is charging a phone: the ₹60,000 phone has a battery of 12 bars, one instalment each.
+ * Each month the three friends chip in a coin each, and one bar charges with a soft spring; the
+ * calendar turns and the line says how much is left (src/lib/charge-story.ts decides which bar, which
+ * month, what is left). Pay off the rest now is a fast charge: a bolt, three bigger coins and every
+ * bar left in one sweep. Then it is full: paid off. Phone, battery, cards and pills use the accent's
+ * own colours, so every accent and dark mode follow. Laid out in three columns (calendar, phone,
+ * price) over the three friends, each column on a friend, with at least 12 px to the stage's edges.
+ */
+const HANDSET = { x: 180, top: 42, w: 86, h: 144, bezel: 5 }
+const DISPLAY = {
+  left: HANDSET.x - HANDSET.w / 2 + HANDSET.bezel,
+  top: HANDSET.top + HANDSET.bezel,
+  w: HANDSET.w - 2 * HANDSET.bezel,
+  h: HANDSET.h - 2 * HANDSET.bezel,
+}
+/** the battery on the screen, in stage px: its body, and the inside the bars fill */
+const BATTERY = { x: HANDSET.x, top: 76, w: 44, h: 100, nub: 4, border: 2.5, pad: 2.5 }
+const BARS = { top: BATTERY.top + BATTERY.border + BATTERY.pad, h: BATTERY.h - 2 * (BATTERY.border + BATTERY.pad), gap: 1.5 }
+const SIDE = { w: 76, h: 66, y: 114 }
+const PEERS = [
+  { name: 'Asha', x: 78 },
+  { name: 'Ravi', x: 180 },
+  { name: 'Meera', x: 282 },
+]
+const PEER_Y = 214
+/** a month's coins: when they leave the friends, how long they fly, and when the bar charges */
+const COIN = { ms: 760, stagger: 90, light: 880 }
+const ADD_AT: Record<number, number> = { 1: 250, 2: 250, 3: 1500 }
+const FAST = { press: 200, month: 500, coins: 550, coinMs: 800, fill: 1500, step: 50 }
+
+/** Bar `n`'s centre and size in stage px (the first at the bottom). */
+const barAt = (n: number) => {
+  const s = chargeSegment(n, BARS.top, BARS.h, BARS.gap)
+  return { y: s.y, h: s.h, mid: s.y + s.h / 2 }
+}
+
+/** A coin from friend `k` into bar `n`, leaving at `d` ms; it melts into the battery as it arrives. */
+function ChipIn({ k, n, d, size, ms }: { k: number; n: number; d: number; size: number; ms: number }) {
+  const from = { x: PEERS[k].x, y: PEER_Y - 8 }
+  const to = { x: BATTERY.x, y: barAt(n).mid }
+  // up from the friend, curving in to the battery; the middle one leans out so it isn't a straight line
+  const c = { x: k === 1 ? from.x + 34 : from.x + (to.x - from.x) * 0.15, y: to.y - 12 }
+  return (
+    <Fly path={`M${from.x},${from.y} Q${c.x},${c.y} ${to.x},${to.y}`} d={d} ms={ms} vanish>
+      <Coin size={size} />
+    </Fly>
+  )
+}
+
+/** A side card: the calendar on the left, the price on the right. */
+function SideCard({ x, part, children, style }: { x: number; part: string; children: ReactNode; style?: CSSProperties }) {
+  return (
+    <div
+      className="absolute overflow-hidden rounded-2xl bg-white/90 shadow-[0_10px_22px_-14px_color-mix(in_oklab,var(--color-brand-700)_60%,transparent)] ring-1 ring-brand-100 dark:bg-ink-800/90 dark:ring-white/10"
+      style={{ left: x - SIDE.w / 2, top: SIDE.y - SIDE.h / 2, width: SIDE.w, height: SIDE.h, ...style }}
+      data-part={part}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** The calendar: each month's page drops in from the binding as the last one tears away. */
+function MonthCard({ pages, style }: { pages: Array<{ n: number; at?: number; sub: string }>; style?: CSSProperties }) {
+  return (
+    <SideCard x={PEERS[0].x} part="calendar" style={{ perspective: 320, ...style }}>
+      <div className="flex h-[16px] items-center justify-center gap-4 bg-fill">
+        <span className="h-[5px] w-[5px] rounded-full bg-white/80" />
+        <span className="h-[5px] w-[5px] rounded-full bg-white/80" />
+      </div>
+      <div className="relative h-[50px]">
+        {pages.map((p, i) => {
+          const next = pages[i + 1]
+          const motion: CSSProperties = next
+            ? ({
+                opacity: 0,
+                transform: 'translateY(-12px) rotate(-8deg)',
+                '--from': 'none',
+                animation: `hm-from 380ms cubic-bezier(0.23, 1, 0.32, 1) ${next.at ?? 0}ms both`,
+              } as CSSProperties)
+            : p.at !== undefined
+              ? ({ '--from': 'rotateX(-80deg)', '--from-o': 0, animation: `hm-from 460ms cubic-bezier(0.23, 1, 0.32, 1) ${p.at}ms both` } as CSSProperties)
+              : {}
+          return (
+            <div
+              key={p.n}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-white dark:bg-ink-800"
+              style={{ transformOrigin: '50% 0', ...motion }}
+            >
+              <span className="text-[19px] font-black leading-none text-brand-700 dark:text-brand-200">{chargeMonth(p.n)}</span>
+              <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">{p.sub}</span>
+            </div>
+          )
+        })}
+      </div>
+    </SideCard>
+  )
+}
+
+/** Steps through `times` (ms after the beat starts): how many have passed. Still: all of them. */
+function useTicks(times: number[], still: boolean) {
+  const [n, setN] = useState(still ? times.length : 0)
+  const key = times.join(',')
+  useEffect(() => {
+    if (still) return setN(key ? key.split(',').length : 0)
+    setN(0)
+    const ids = key ? key.split(',').map((t, i) => window.setTimeout(() => setN(i + 1), Number(t))) : []
+    return () => {
+      for (const id of ids) window.clearTimeout(id)
+    }
+  }, [key, still])
+  return n
+}
+
+const Charge: View = ({ beat, still }) => {
+  const b = CHARGE_BEATS[beat] ?? CHARGE_BEATS[0]
+  // each month's bar charges as its coins arrive; Pay off charges the rest when the bolt lands
+  const monthly = useTicks(
+    b.adds.map((n) => ADD_AT[n] + COIN.light),
+    still,
+  )
+  const fast = useTicks(b.payoff ? [FAST.fill] : [], still)
+  const lit = b.payoff && fast ? CHARGE_STORY.months : b.lit + monthly
+  const shown = b.payoff ? 3 : b.lit + monthly
+  const pill = b.paidOff ? (
+    <Pill tone="up" style={pop(450)}>
+      ✓ Paid off · ₹{CHARGE_STORY.total.toLocaleString('en-IN')}
+    </Pill>
+  ) : b.payoff ? (
+    fast ? (
+      <Pill key="last" tone="accent" style={pop(0, 320)}>
+        Last instalment · ₹{chargePayoff(b.lit).toLocaleString('en-IN')}
+      </Pill>
+    ) : (
+      <Pill key="btn" tone="accent" style={{ animation: `charge-press 360ms cubic-bezier(0.23, 1, 0.32, 1) ${FAST.press}ms both` }}>
+        Pay off the rest now
+      </Pill>
+    )
+  ) : beat === 0 ? (
+    <Pill style={pop(500)}>{chargePlanLine()}</Pill>
+  ) : (
+    <Pill key={shown} style={monthly ? pop(0, 320) : undefined}>
+      {chargeLine(shown)}
+    </Pill>
+  )
+  // the calendar: January to start, a page per month, April for Pay off
+  const pages =
+    beat === 0
+      ? [{ n: 1, sub: 'Starts' }]
+      : beat === 1
+        ? [{ n: 1, sub: 'Month 1', at: 0 }]
+        : beat === 2
+          ? [
+              { n: 1, sub: 'Month 1' },
+              { n: 2, sub: 'Month 2', at: ADD_AT[2] },
+              { n: 3, sub: 'Month 3', at: ADD_AT[3] },
+            ]
+          : beat === 3
+            ? [
+                { n: 3, sub: 'Month 3' },
+                { n: 4, sub: 'Month 4', at: FAST.month },
+              ]
+            : [{ n: 4, sub: 'Paid off' }]
+  // when each bar charges in this beat (ms), if it does
+  const chargesAt = (n: number): number | undefined =>
+    b.adds.includes(n) ? ADD_AT[n] + COIN.light : b.payoff && n > b.lit ? FAST.fill + (n - b.lit - 1) * FAST.step : undefined
+  return (
+    <>
+      <At x={180} y={23} part="pill">
+        {pill}
+      </At>
+      <MonthCard pages={pages} style={beat === 0 ? pop(300) : undefined} />
+      <SideCard x={PEERS[2].x} part="price" style={beat === 0 ? pop(380) : undefined}>
+        <div className="flex h-full flex-col items-center justify-center gap-1">
+          <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">Phone</span>
+          <span className="text-[17px] font-black leading-none tracking-tight text-brand-700 dark:text-brand-200">₹60,000</span>
+          <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">12 months</span>
+        </div>
+      </SideCard>
+      {/* the phone, with a soft accent glow behind it that swells as a bar charges */}
+      <div
+        className="absolute"
+        style={{ left: HANDSET.x - HANDSET.w / 2, top: HANDSET.top, width: HANDSET.w, height: HANDSET.h, ...(beat === 0 ? rise(100) : {}) }}
+      >
+        <div
+          className="absolute -inset-5 rounded-[36px] bg-brand-400/35 blur-2xl dark:bg-brand-500/30"
+          style={
+            b.adds.length || b.payoff || b.paidOff
+              ? {
+                  opacity: b.paidOff ? 1 : 0,
+                  animation: `charge-glow ${b.paidOff ? 600 : 900}ms cubic-bezier(0.23, 1, 0.32, 1) ${b.paidOff ? 150 : b.payoff ? FAST.fill : ADD_AT[b.adds[0]] + COIN.light}ms both`,
+                }
+              : { opacity: 0 }
+          }
+        />
+        <div
+          className="absolute inset-0 rounded-[22px] bg-gradient-to-b from-slate-700 to-slate-900 shadow-[0_18px_30px_-16px_rgba(15,23,42,0.7)] ring-1 ring-white/10 dark:from-slate-500 dark:to-slate-700 dark:ring-white/20"
+          data-part="phone"
+        >
+          <div
+            className="absolute overflow-hidden rounded-[17px] bg-white dark:bg-ink-950"
+            style={{ left: HANDSET.bezel, top: HANDSET.bezel, width: DISPLAY.w, height: DISPLAY.h }}
+          >
+            <div className="absolute left-1/2 top-[5px] h-[5px] w-[24px] -translate-x-1/2 rounded-full bg-slate-800 dark:bg-slate-700" />
+            <div
+              className="absolute inset-x-0 text-center text-[11px] font-black tabular-nums leading-none text-brand-700 dark:text-brand-200"
+              style={{ top: 12 }}
+            >
+              {chargePercent(lit)}%
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* the battery: an outline with a nub, and its bars, the first at the bottom */}
+      <div
+        className="absolute"
+        style={{
+          left: BATTERY.x - BATTERY.w / 2,
+          top: BATTERY.top - BATTERY.nub,
+          width: BATTERY.w,
+          height: BATTERY.h + BATTERY.nub,
+          ...(beat === 0 ? rise(100) : {}),
+        }}
+        data-part="battery"
+      >
+        <div className="absolute left-1/2 top-0 h-[5px] w-[16px] -translate-x-1/2 rounded-t-[3px] bg-slate-300 dark:bg-slate-600" />
+        <div
+          className="absolute inset-x-0 bottom-0 rounded-[9px] border-slate-300 dark:border-slate-600"
+          style={{ top: BATTERY.nub, borderWidth: BATTERY.border }}
+        />
+        {Array.from({ length: CHARGE_STORY.months }, (_, i) => i + 1).map((n) => {
+          const bar = barAt(n)
+          const at = chargesAt(n)
+          const on = n <= b.lit || at !== undefined
+          return (
+            <div
+              key={n}
+              className="absolute rounded-[2px] bg-brand-100 dark:bg-white/10"
+              style={{ left: BATTERY.border + BATTERY.pad, right: BATTERY.border + BATTERY.pad, top: bar.y - (BATTERY.top - BATTERY.nub), height: bar.h }}
+            >
+              {on && (
+                <div
+                  className="absolute inset-0 rounded-[2px]"
+                  style={
+                    {
+                      background: 'linear-gradient(90deg, var(--color-brand-400), var(--color-duo-500))',
+                      boxShadow: '0 0 6px color-mix(in oklab, var(--color-brand-400) 60%, transparent)',
+                      ...(at !== undefined
+                        ? { '--from': 'scale(0.55, 0.2)', '--from-o': 0, animation: `hm-from 460ms cubic-bezier(0.34, 1.56, 0.64, 1) ${at}ms both` }
+                        : {}),
+                    } as CSSProperties
+                  }
+                />
+              )}
+            </div>
+          )
+        })}
+        {/* Pay off the rest now: the fast-charge bolt over the battery while the bars fill */}
+        {b.payoff && (
+          <div
+            className="absolute inset-0 flex items-center justify-center"
+            style={{ opacity: 0, animation: `charge-bolt 1100ms cubic-bezier(0.23, 1, 0.32, 1) ${FAST.fill - 80}ms both` }}
+          >
+            <svg width="30" height="38" viewBox="0 0 24 30" aria-hidden>
+              <path d="M14 1 L3 17 H11 L9 29 L21 12 H13 Z" fill="#fff" stroke="var(--color-brand-600)" strokeWidth="2" strokeLinejoin="round" />
+            </svg>
+          </div>
+        )}
+        {/* full: a tick */}
+        {b.paidOff && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span
+              className="flex h-[28px] w-[28px] items-center justify-center rounded-full bg-white text-emerald-600 shadow-md dark:bg-ink-900 dark:text-emerald-300"
+              style={pop(250)}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M5 12.5l4.5 4.5L19 7.5" />
+              </svg>
+            </span>
+          </div>
+        )}
+      </div>
+      {PEERS.map((p) => (
+        <At key={p.name} x={p.x} y={PEER_Y + 6} part="friend">
+          <Person name={p.name} size={30} />
+        </At>
+      ))}
+      {/* each month, a coin from each friend */}
+      {b.adds.flatMap((n) => PEERS.map((p, k) => <ChipIn key={`${n}${p.name}`} k={k} n={n} d={ADD_AT[n] + k * COIN.stagger} size={16} ms={COIN.ms} />))}
+      {/* Pay off the rest now: three bigger coins, into the middle of what is left */}
+      {b.payoff && PEERS.map((p, k) => <ChipIn key={p.name} k={k} n={8} d={FAST.coins + k * COIN.stagger} size={22} ms={FAST.coinMs} />)}
+    </>
+  )
+}
 const VIEWS: Record<StoryKind, View> = {
   pot: Pot,
   seesaw: Seesaw,
@@ -2062,4 +2385,5 @@ const VIEWS: Record<StoryKind, View> = {
   jars: Jars,
   doors: Doors,
   pro: Pro,
+  charge: Charge,
 }
