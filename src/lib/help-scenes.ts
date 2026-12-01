@@ -770,15 +770,15 @@ Object.assign(SCENES, {
   ],
   emi: [
     settings('Add expense', [
+      { kind: 'chips', items: [{ label: 'Money spent' }, { label: 'EMI', mark: 'mode' }, { label: 'Money received' }] },
       { kind: 'field', label: 'What was it for?', value: 'Phone', icon: '🛍️' },
-      { kind: 'row', label: 'More', value: 'Doesn’t repeat · No notes', mark: 'more' },
-      { kind: 'chips', mark: 'repeat', items: [{ label: 'Monthly' }, { label: 'EMI', on: true }, { label: 'Yearly' }] },
-      { kind: 'field', label: 'Total · Months', value: '₹60,000 · 12', mark: 'total-months' },
+      { kind: 'field', label: 'Total', value: '₹60,000', mark: 'total-months' },
+      { kind: 'chips', items: [{ label: '3' }, { label: '6' }, { label: '12', on: true }, { label: '24' }, { label: 'Other' }] },
       { kind: 'note', label: '₹5,000 a month · 12 instalments' },
     ]),
     settings('Phone', [
-      { kind: 'row', label: 'EMI · ₹5,000 a month', value: '4 of 12 added' },
-      { kind: 'note', label: '₹40,000 left · next on 1 Jan' },
+      { kind: 'row', label: 'EMI · ₹5,000 a month', value: '3 of 12 added', mark: 'progress' },
+      { kind: 'note', label: '₹45,000 left · next on 1 Apr' },
       { kind: 'button', label: 'Pay off the rest now', primary: true, mark: 'payoff' },
     ]),
   ],

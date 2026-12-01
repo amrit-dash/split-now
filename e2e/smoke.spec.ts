@@ -2481,7 +2481,7 @@ test('help: a section that isn’t a main feature plays its own steps too', asyn
 
 test('help: How it works opens an explainer whose picture follows the caption', async ({ page }) => {
   await page.goto('/help')
-  await expect(page.getByTestId('help-story-card')).toHaveCount(9)
+  await expect(page.getByTestId('help-story-card')).toHaveCount(10)
   await page.getByTestId('help-story-card').first().click()
   await expect(page).toHaveURL(/\/help\/how-it-works$/)
   await expect(page.getByTestId('help-story')).toBeVisible()

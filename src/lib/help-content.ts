@@ -52,6 +52,32 @@ export const SECTIONS: HelpSection[] = [
     related: ['create-group', 'add-expense', 'balances-explained'],
   },
   {
+    id: 'how-emi-works',
+    icon: 'hourglass',
+    chapter: 'expenses',
+    title: 'How EMIs work',
+    summary: 'A big buy shared out one square a month.',
+    keywords: ['emi', 'instalment', 'installment', 'monthly', 'loan', 'phone', 'pay off', 'chocolate'],
+    story: {
+      kind: 'chocolate',
+      beats: [
+        'An EMI is a bar of chocolate: a ₹60,000 phone in 12 equal squares, one instalment for each month.',
+        'Each month one square snaps off by itself, on the same day, and is shared out like the first.',
+        'Only the squares that have snapped count in balances. The rest waits: 3 of 12 added, ₹45,000 left.',
+        '**Pay off the rest now** snaps off all that is left as one last instalment, shared the same way.',
+        'Paid off: the EMI ends and nothing more is added. **Stop** ends one early with no last instalment.',
+      ],
+    },
+    points: [
+      'Nobody owes the whole total on day one.',
+      'Instalments always add up to the total. The odd paise go on the first few.',
+      'Each instalment is split like the first one.',
+      'In a group that asks for an OK, the plan is checked once, on its total.',
+    ],
+    open: { label: 'Add expense', to: '/add' },
+    related: ['emi', 'splits-add-up'],
+  },
+  {
     id: 'balances-explained',
     icon: 'scales',
     chapter: 'settle',
@@ -1150,9 +1176,9 @@ export const SECTIONS: HelpSection[] = [
     summary: 'A total paid in equal monthly instalments, added for you.',
     keywords: ['emi', 'instalment', 'installment', 'loan', 'no cost emi', 'monthly payments', 'pay off', 'phone', 'credit card'],
     steps: [
-      { text: 'In Add expense, open **More**.', mark: 'more' },
-      { text: 'Under **Repeat**, pick **EMI**.', mark: 'repeat' },
-      { text: 'Enter the **Total** and **Months**. Then save.', mark: 'total-months' },
+      { text: 'In Add expense, tap **EMI** at the top.', mark: 'mode' },
+      { text: 'Enter the **Total** and pick the **Months**. Then save.', mark: 'total-months' },
+      { text: 'Each month’s instalment is added by itself.', mark: 'progress' },
       { text: 'To finish early, open it and tap **Pay off the rest now**.', mark: 'payoff' },
     ],
     points: [
@@ -1164,7 +1190,7 @@ export const SECTIONS: HelpSection[] = [
       'In a group that asks for an OK, the plan is checked on its total.',
     ],
     open: { label: 'Add expense', to: '/add' },
-    related: ['repeating-expenses', 'add-expense'],
+    related: ['how-emi-works', 'repeating-expenses', 'add-expense'],
   },
   {
     id: 'comments-flags',

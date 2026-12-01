@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AdvancedRocketIcon, SimpleModeIcon } from '@/components/icons'
 import { ProPill, ProRing } from '@/components/ProBadge'
+import { EMI_BEATS, EMI_STORY, emiMonth, emiPayoff, emiPileAt, emiPlanLine, emiProgress, emiSquare, emiSquaresAt } from '@/lib/emi-story'
 import type { StoryKind } from '@/lib/help'
 import './help-motion.css'
 
@@ -2050,6 +2051,465 @@ const Pro: View = ({ beat }) => {
   )
 }
 
+// ---- How EMIs work: a chocolate bar that snaps one square a month ----------------------------------
+
+/*
+ * An EMI is a bar of chocolate: the ₹60,000 phone, wrapped, opens into 12 equal squares, one
+ * instalment each. Each month a square strains on its lines, snaps off and breaks into three, a
+ * strip drifting to each friend (src/lib/emi-story.ts decides which square, which month, what is
+ * left). Pay off the rest now snaps all that is left at once; then the foil is empty: paid off.
+ * The bar is chocolate brown with a touch of the accent; the wrapper, calendar and pills are the
+ * accent's own, so every accent and dark mode follow.
+ */
+const BAR = { x: 98, y: 41, sq: 30, gap: 4, pad: 6 }
+const BAR_W = EMI_STORY.cols * BAR.sq + (EMI_STORY.cols - 1) * BAR.gap + BAR.pad * 2
+const BAR_H = EMI_STORY.rows * BAR.sq + (EMI_STORY.rows - 1) * BAR.gap + BAR.pad * 2
+const BAR_MID = { x: BAR.x + BAR_W / 2, y: BAR.y + BAR_H / 2 }
+const FRIENDS = [
+  { name: 'Asha', x: 72 },
+  { name: 'Ravi', x: 180 },
+  { name: 'Meera', x: 288 },
+]
+const FRIEND_Y = 222
+/** where a friend's strips stand (one per monthly square), and where the paid-off piece lands */
+const STRIP = { w: 10, h: 30, y: 178, step: 13 }
+const CHUNK = { sq: 16, gap: 2, pad: 3, y: 146 }
+const CHUNK_W = 3 * CHUNK.sq + 2 * CHUNK.gap + CHUNK.pad * 2
+const CHUNK_H = CHUNK.sq + CHUNK.pad * 2
+/** a square's snap: strain, snap and lift (SNAP.ms), then its three strips drift apart and fly to the friends */
+const SNAP = { ms: 560, split: 540, fly: 760, flyMs: 820, stagger: 70 }
+const snapEnd = (t: number) => t + SNAP.fly + 2 * SNAP.stagger + SNAP.flyMs
+/** when each square snaps in its beat (instalment number → ms), and when the rest goes on Pay off */
+const SNAP_AT: Record<number, number> = { 1: 350, 2: 250, 3: 1350 }
+const PAYOFF = { press: 250, snap: 650, ms: 600 }
+const PAYOFF_SPLIT = PAYOFF.snap + 580
+const PAYOFF_FLY = PAYOFF_SPLIT + 220
+const PAYOFF_FLY_MS = 900
+
+/** Chocolate: brown, leaning a little toward the accent, so it sits in every accent's picture. */
+const CHOC = {
+  face: 'linear-gradient(150deg, color-mix(in oklab, #93603e 90%, var(--color-brand-400)), color-mix(in oklab, #5c331d 90%, var(--color-brand-800)))',
+  bevel: 'inset 1.5px 1.5px 0 rgba(255, 233, 205, 0.3), inset -1.5px -1.5px 0 rgba(30, 12, 4, 0.35)',
+  base: 'color-mix(in oklab, #44230f 88%, var(--color-brand-900))',
+}
+
+const squareAt = (n: number) => {
+  const { col, row } = emiSquare(n)
+  return { x: BAR.pad + col * (BAR.sq + BAR.gap), y: BAR.pad + row * (BAR.sq + BAR.gap) }
+}
+
+/** One embossed square of chocolate, `w` × `h`. */
+function ChocSquare({ w, h, r = 3 }: { w: number; h: number; r?: number }) {
+  return (
+    <div className="relative" style={{ width: w, height: h, borderRadius: r, background: CHOC.face, boxShadow: CHOC.bevel }}>
+      {w > 12 && <div className="absolute rounded-[2px] border border-white/10" style={{ inset: Math.max(3, w * 0.16) }} />}
+    </div>
+  )
+}
+
+/** A strip of a snapped square: what each friend gets of one month's instalment. */
+const Strip = () => <ChocSquare w={STRIP.w} h={STRIP.h} r={2} />
+
+/** Each friend's share of what Pay off the rest now added: a small bar of three squares. */
+function Chunk() {
+  return (
+    <div
+      className="flex rounded-[4px]"
+      style={{ width: CHUNK_W, height: CHUNK_H, padding: CHUNK.pad, gap: CHUNK.gap, background: CHOC.base, boxShadow: '0 6px 10px -6px rgba(40, 18, 6, 0.7)' }}
+    >
+      {[0, 1, 2].map((i) => (
+        <ChocSquare key={i} w={CHUNK.sq} h={CHUNK.sq} r={2} />
+      ))}
+    </div>
+  )
+}
+
+/** Where friend `k`'s strip for month `m` (1-based) stands. */
+const stripAt = (k: number, m: number) => ({ x: FRIENDS[k].x + (m - 2) * STRIP.step, y: STRIP.y })
+
+/**
+ * A piece that breaks off at (x, y), drifts a little from its neighbours with a soft spring, then
+ * flies to (to.x, to.y) and lands with a small squash. Hidden until it breaks off at `at`; still,
+ * it is simply where it landed.
+ */
+function Piece({
+  from,
+  to,
+  drift,
+  at,
+  flyAt,
+  flyMs,
+  children,
+}: {
+  from: { x: number; y: number }
+  to: { x: number; y: number }
+  drift: number
+  at: number
+  flyAt: number
+  flyMs: number
+  children: ReactNode
+}) {
+  const end = { x: to.x - drift, y: to.y }
+  // tossed: up over the bar, then down onto the pile
+  const path = `M${from.x},${from.y} Q${(from.x + end.x) / 2},${from.y - 44} ${end.x},${end.y}`
+  return (
+    <Fly path={path} d={flyAt} ms={flyMs}>
+      <div style={{ '--from-o': 0, animation: `hm-from 120ms ease-out ${at}ms both` } as CSSProperties}>
+        <div
+          style={
+            {
+              transform: `translateX(${drift}px)`,
+              '--from': 'none',
+              animation: `hm-from 380ms cubic-bezier(0.34, 1.56, 0.64, 1) ${at}ms both`,
+            } as CSSProperties
+          }
+        >
+          <div style={{ transformOrigin: '50% 100%', animation: `emi-land 320ms cubic-bezier(0.23, 1, 0.32, 1) ${flyAt + flyMs - 40}ms both` }}>{children}</div>
+        </div>
+      </div>
+    </Fly>
+  )
+}
+
+/** Crumbs that jump off where the chocolate cracks. */
+function Crumbs({ x, y, at, spread = 1 }: { x: number; y: number; at: number; spread?: number }) {
+  const bits = [
+    [-14, -10],
+    [12, -14],
+    [-6, 12],
+    [16, 6],
+    [2, -18],
+  ]
+  return (
+    <>
+      {bits.map(([dx, dy]) => (
+        <div
+          key={`${dx},${dy}`}
+          className="absolute h-[3px] w-[3px] rounded-[1px]"
+          style={
+            {
+              left: x - 1.5,
+              top: y - 1.5,
+              opacity: 0,
+              background: '#7a4a2a',
+              '--dx': `${dx * spread}px`,
+              '--dy': `${dy * spread}px`,
+              animation: `hm-burst 520ms cubic-bezier(0.23, 1, 0.32, 1) ${at}ms both`,
+            } as CSSProperties
+          }
+        />
+      ))}
+    </>
+  )
+}
+
+/** A tear-off calendar: each month's page drops in from the binding as the last tears away. */
+function Calendar({ pages }: { pages: Array<{ n: number; at?: number }> }) {
+  return (
+    <div className="absolute" style={{ left: 30, top: BAR_MID.y - 26, width: 44, height: 52, perspective: 300 }}>
+      <div className="absolute inset-0 translate-y-[3px] rounded-[9px] bg-brand-200/70 dark:bg-ink-700" />
+      {pages.map((p, i) => {
+        const next = pages[i + 1]
+        const style: CSSProperties = next
+          ? ({
+              opacity: 0,
+              transform: 'translateY(-14px) rotate(-10deg)',
+              '--from': 'none',
+              animation: `hm-from 420ms cubic-bezier(0.23, 1, 0.32, 1) ${next.at ?? 0}ms both`,
+            } as CSSProperties)
+          : p.at !== undefined
+            ? ({ '--from': 'rotateX(-88deg)', '--from-o': 0.4, animation: `hm-from 460ms cubic-bezier(0.23, 1, 0.32, 1) ${p.at}ms both` } as CSSProperties)
+            : {}
+        return (
+          <div
+            key={p.n}
+            className="absolute inset-0 flex flex-col overflow-hidden rounded-[9px] bg-white shadow-[0_6px_14px_-8px_color-mix(in_oklab,var(--color-brand-700)_60%,transparent)] ring-1 ring-brand-100 dark:bg-ink-800 dark:ring-white/10"
+            style={{ transformOrigin: '50% 0', ...style }}
+          >
+            <div className="flex h-[13px] shrink-0 items-center justify-center gap-3 bg-fill">
+              <span className="h-[4px] w-[4px] rounded-full bg-white/80" />
+              <span className="h-[4px] w-[4px] rounded-full bg-white/80" />
+            </div>
+            <div className="flex flex-1 items-center justify-center text-[14px] font-black leading-none text-brand-700 dark:text-brand-200">
+              {emiMonth(p.n)}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Steps through `times` (ms after the beat starts): how many have passed. Still: all of them. */
+function useTicks(times: number[], still: boolean) {
+  const [n, setN] = useState(still ? times.length : 0)
+  const key = times.join(',')
+  useEffect(() => {
+    if (still) return setN(key ? key.split(',').length : 0)
+    setN(0)
+    const ids = key ? key.split(',').map((t, i) => window.setTimeout(() => setN(i + 1), Number(t))) : []
+    return () => {
+      for (const id of ids) window.clearTimeout(id)
+    }
+  }, [key, still])
+  return n
+}
+
+const Chocolate: View = ({ beat, still }) => {
+  const b = EMI_BEATS[beat] ?? EMI_BEATS[0]
+  const inBar = emiSquaresAt(beat)
+  const pile = emiPileAt(beat)
+  // the progress line changes as each month's strips land
+  const landed = useTicks(
+    b.snaps.map((n) => snapEnd(SNAP_AT[n])),
+    still,
+  )
+  const payoffShown = useTicks(b.payoff ? [PAYOFF_SPLIT] : [], still)
+  const done = b.gone + landed
+  const pill =
+    beat === 0 ? (
+      <Pill style={pop(1500)}>{emiPlanLine()}</Pill>
+    ) : b.payoff ? (
+      payoffShown ? (
+        <Pill key="last" tone="accent" style={pop(0, 320)}>
+          Last instalment · ₹{emiPayoff(b.gone).toLocaleString('en-IN')}
+        </Pill>
+      ) : (
+        <Pill key="btn" tone="accent" style={{ animation: `emi-press 360ms cubic-bezier(0.23, 1, 0.32, 1) ${PAYOFF.press}ms both` }}>
+          Pay off the rest now
+        </Pill>
+      )
+    ) : b.paidOff ? (
+      <Pill tone="up" style={pop(700)}>
+        ✓ ₹{EMI_STORY.total.toLocaleString('en-IN')} shared out
+      </Pill>
+    ) : (
+      <Pill key={done} style={landed ? pop(0, 320) : undefined}>
+        {emiProgress(done)}
+      </Pill>
+    )
+  // the calendar: January arrives with the first square; each snap turns a page; Pay off is in April
+  const pages =
+    beat === 1
+      ? [{ n: 1, at: 0 }]
+      : beat === 2
+        ? [{ n: 1 }, { n: 2, at: SNAP_AT[2] }, { n: 3, at: SNAP_AT[3] }]
+        : beat === 3
+          ? [{ n: 3 }, { n: 4, at: PAYOFF.snap }]
+          : beat === 4
+            ? [{ n: 4 }]
+            : []
+  return (
+    <>
+      <At x={180} y={20}>
+        {pill}
+      </At>
+      {pages.length > 0 && <Calendar pages={pages} />}
+      {/* the opened foil the bar lies on; empty once it is paid off */}
+      <div
+        className="absolute overflow-hidden rounded-[10px] bg-gradient-to-br from-slate-100 via-slate-300 to-slate-200 shadow-[0_14px_24px_-16px_rgba(15,23,42,0.6)] dark:from-slate-500 dark:via-slate-700 dark:to-slate-600"
+        style={{ left: BAR.x - 12, top: BAR.y - 10, width: BAR_W + 24, height: BAR_H + 20, ...(beat === 0 ? rise(100) : {}) }}
+      >
+        <div className="absolute inset-0 bg-[repeating-linear-gradient(115deg,transparent_0_14px,rgba(255,255,255,0.45)_14px_16px,transparent_16px_30px)] opacity-60 dark:opacity-20" />
+        {b.paidOff && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="rotate-[-8deg]">
+              <div
+                className="rounded-lg border-[2.5px] border-brand-600 px-3 py-1 text-[17px] font-black uppercase tracking-[0.14em] text-brand-600 dark:border-brand-300 dark:text-brand-200"
+                style={{ animation: 'hm-press 460ms cubic-bezier(0.3, 1.2, 0.5, 1) 300ms both' }}
+              >
+                Paid off
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+      {/* the bar: a dark base with the squares still in it */}
+      {inBar.length > 0 && (
+        <div
+          className="absolute rounded-[7px]"
+          style={
+            {
+              left: BAR.x,
+              top: BAR.y,
+              width: BAR_W,
+              height: BAR_H,
+              background: CHOC.base,
+              boxShadow: '0 8px 14px -8px rgba(40, 18, 6, 0.8)',
+              ...(b.payoff
+                ? {
+                    opacity: 0,
+                    transform: 'translateY(-10px) rotate(1.5deg) scale(1.05)',
+                    '--lift': '-10px',
+                    '--tilt': '1.5deg',
+                    animation: `emi-snap ${PAYOFF.ms}ms linear ${PAYOFF.snap}ms both`,
+                  }
+                : beat === 0
+                  ? rise(100)
+                  : {}),
+            } as CSSProperties
+          }
+        >
+          {inBar.map((n) => {
+            const at = squareAt(n)
+            const t = SNAP_AT[n]
+            const snaps = b.snaps.includes(n)
+            return (
+              <div
+                key={n}
+                className="absolute"
+                style={
+                  {
+                    left: at.x,
+                    top: at.y,
+                    ...(snaps
+                      ? {
+                          opacity: 0,
+                          transform: 'translateY(-18px) rotate(-7deg) scale(1.05)',
+                          animation: `emi-snap ${SNAP.ms}ms linear ${t}ms both`,
+                        }
+                      : {}),
+                  } as CSSProperties
+                }
+              >
+                <ChocSquare w={BAR.sq} h={BAR.sq} />
+              </div>
+            )
+          })}
+          {/* the crack along each snapped square's line */}
+          {b.snaps.map((n) => {
+            const at = squareAt(n)
+            const { row } = emiSquare(n)
+            return (
+              <div key={n}>
+                <div
+                  className="absolute w-[2px] rounded-full bg-amber-100"
+                  style={{
+                    left: at.x - 3,
+                    top: at.y - 2,
+                    height: BAR.sq + 4,
+                    opacity: 0,
+                    animation: `emi-flash 360ms ease-out ${SNAP_AT[n] + SNAP.ms * 0.48}ms both`,
+                  }}
+                />
+                <div
+                  className="absolute h-[2px] rounded-full bg-amber-100"
+                  style={{
+                    left: at.x - 2,
+                    top: row === 0 ? at.y + BAR.sq + 1 : at.y - 3,
+                    width: BAR.sq + 4,
+                    opacity: 0,
+                    animation: `emi-flash 360ms ease-out ${SNAP_AT[n] + SNAP.ms * 0.48}ms both`,
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {/* the wrapper: on at first with the price, then it slides off the bar and lies below it */}
+      {beat <= 1 && (
+        <div
+          className="absolute"
+          style={
+            beat === 0
+              ? ({
+                  left: BAR_MID.x - 116,
+                  top: BAR_MID.y - 46,
+                  transform: `translate(${180 - BAR_MID.x}px, ${160 - BAR_MID.y}px) rotate(-4deg) scale(0.56)`,
+                  '--from': 'none',
+                  animation: 'hm-from 900ms cubic-bezier(0.65, 0, 0.35, 1) 900ms both',
+                } as CSSProperties)
+              : {
+                  left: BAR_MID.x - 116,
+                  top: BAR_MID.y - 46,
+                  transform: `translate(${180 - BAR_MID.x}px, ${160 - BAR_MID.y}px) rotate(-4deg) scale(0.56)`,
+                  ...out(0, 320),
+                }
+          }
+        >
+          <div style={beat === 0 ? rise(100) : undefined}>
+            <div
+              className="relative flex h-[92px] w-[232px] flex-col items-center justify-center overflow-hidden rounded-[12px] text-white shadow-[0_16px_26px_-14px_color-mix(in_oklab,var(--color-brand-700)_75%,transparent)]"
+              style={{ background: 'linear-gradient(135deg, var(--color-brand-500), var(--color-duo-600))' }}
+            >
+              <div className="absolute -left-10 -top-16 h-28 w-56 rotate-[-12deg] rounded-full bg-white/20 blur-md" />
+              <div className="absolute inset-[6px] rounded-[8px] border border-dashed border-white/35" />
+              <div className="relative text-[30px] font-black leading-none tracking-tight">₹60,000</div>
+              <div className="relative mt-1.5 text-[9px] font-bold uppercase tracking-[0.28em] text-white/85">Phone · 12 months</div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* crumbs where it cracks */}
+      {b.snaps.map((n) => {
+        const at = squareAt(n)
+        return <Crumbs key={n} x={BAR.x + at.x + BAR.sq / 2} y={BAR.y + at.y + BAR.sq / 2 - 10} at={SNAP_AT[n] + SNAP.ms * 0.5} />
+      })}
+      {b.payoff && <Crumbs x={BAR_MID.x} y={BAR_MID.y - 6} at={PAYOFF.snap + PAYOFF.ms * 0.5} spread={2.4} />}
+      {/* what each friend holds already */}
+      {FRIENDS.map((f, k) => (
+        <div key={f.name} style={b.paidOff ? { animation: `emi-hop 520ms cubic-bezier(0.23, 1, 0.32, 1) ${1000 + k * 90}ms both` } : undefined}>
+          {/* a soft shadow where each friend's share lands */}
+          <At x={f.x} y={STRIP.y + STRIP.h / 2 + 2}>
+            <div className="h-[8px] w-[54px] rounded-full bg-brand-900/10 blur-[2px] dark:bg-black/40" />
+          </At>
+          {Array.from({ length: pile.strips }, (_, i) => i + 1).map((month) => {
+            const p = stripAt(k, month)
+            return (
+              <At key={month} x={p.x} y={p.y}>
+                <Strip />
+              </At>
+            )
+          })}
+          {pile.chunk && (
+            <At x={f.x} y={CHUNK.y}>
+              <Chunk />
+            </At>
+          )}
+          <At x={f.x} y={FRIEND_Y}>
+            <Person name={f.name} size={30} />
+          </At>
+        </div>
+      ))}
+      {/* this beat's snaps: each square breaks into three strips that drift apart and go one to each friend */}
+      {b.snaps.flatMap((n) => {
+        const t = SNAP_AT[n]
+        const at = squareAt(n)
+        const c = { x: BAR.x + at.x + BAR.sq / 2, y: BAR.y + at.y + BAR.sq / 2 - 18 }
+        return FRIENDS.map((f, k) => (
+          <Piece
+            key={`${n}${f.name}`}
+            from={{ x: c.x + (k - 1) * STRIP.w, y: c.y }}
+            to={stripAt(k, n)}
+            drift={(k - 1) * 4}
+            at={t + SNAP.split}
+            flyAt={t + SNAP.fly + k * SNAP.stagger}
+            flyMs={SNAP.flyMs}
+          >
+            <Strip />
+          </Piece>
+        ))
+      })}
+      {/* Pay off the rest now: the rest of the bar breaks into three, a piece for each friend */}
+      {b.payoff &&
+        FRIENDS.map((f, k) => (
+          <Piece
+            key={f.name}
+            from={{ x: BAR_MID.x + (k - 1) * CHUNK_W, y: BAR_MID.y - 10 }}
+            to={{ x: f.x, y: CHUNK.y }}
+            drift={(k - 1) * 8}
+            at={PAYOFF_SPLIT}
+            flyAt={PAYOFF_FLY + k * SNAP.stagger}
+            flyMs={PAYOFF_FLY_MS}
+          >
+            <Chunk />
+          </Piece>
+        ))}
+    </>
+  )
+}
+
 const VIEWS: Record<StoryKind, View> = {
   pot: Pot,
   seesaw: Seesaw,
@@ -2062,4 +2522,5 @@ const VIEWS: Record<StoryKind, View> = {
   jars: Jars,
   doors: Doors,
   pro: Pro,
+  chocolate: Chocolate,
 }
