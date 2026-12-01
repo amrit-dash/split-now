@@ -342,7 +342,7 @@ export function ExpenseEditor({
   // Simple offers it too (owner, Oct 2026); only the group menu's Money received stays Advanced.
   const showReceived = !personal && !capture && !openItem && (existing ? isReceived(existing) : receivedOn || draft.received)
   // Money spent | EMI | Money received (src/lib/expense-draft.ts entryModes); shown in Simple too.
-  const modes = entryModes({ emiOn, received: showReceived, draft, existing, all: allExpenses })
+  const modes = entryModes({ emiOn, received: showReceived, noEmi: !!capture || !!openItem, draft, existing, all: allExpenses })
   const [asOpenItem, setAsOpenItem] = useState(false)
 
   // Duplicate warning: the same amount within a day, with a similar description, already in this group.
@@ -451,10 +451,11 @@ export function ExpenseEditor({
   const errors = submitted ? validate(draft, ctx) : {}
 
   const focusError = (k: ErrorKey) => {
-    const el = document.getElementById(ERROR_TARGET[k])
+    // A repeat problem sits under the choice at the top for an EMI, under Repeat in More otherwise.
+    const el = document.getElementById(k === 'repeat' && draft.repeat !== 'emi' ? 'expense-repeat' : ERROR_TARGET[k])
     if (!el) return
     el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.focus({ preventScroll: true })
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.getAttribute('role') === 'radiogroup') el.focus({ preventScroll: true })
   }
 
   const save = async () => {
@@ -608,16 +609,19 @@ export function ExpenseEditor({
       </button>
 
       {/* Money spent, EMI or money received first: it decides what the cards below are. */}
-      {modes && (
+      {(modes || draft.received) && (
         <div className="mt-3">
-          <Segmented<EntryMode>
-            label={modes.label}
-            value={modes.mode}
-            onChange={(v) => dispatch({ type: 'mode', mode: v })}
-            options={modes.choices.map((c) => ({ value: c.value, label: c.label, disabled: c.disabled, testId: `${c.value}-mode` }))}
-            testId="expense-kind"
-            fit={modes.choices.length > 2}
-          />
+          {modes && (
+            <Segmented<EntryMode>
+              id="expense-kind"
+              label={modes.label}
+              value={modes.mode}
+              onChange={(v) => dispatch({ type: 'mode', mode: v })}
+              options={modes.choices.map((c) => ({ value: c.value, label: c.label, disabled: c.disabled, testId: `${c.value}-mode` }))}
+              testId="expense-kind"
+              fit={modes.choices.length > 2}
+            />
+          )}
           {draft.received && (
             <HintText
               hint={{ full: 'A refund one person got that belongs to several. Whoever received it owes the others their share.', tier: 'key' }}

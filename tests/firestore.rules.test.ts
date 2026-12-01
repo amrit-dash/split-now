@@ -388,6 +388,25 @@ describe('EMI', () => {
     await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-04-05'), copyOf(4, '2026-04-05')))
   })
 
+  it('Undo after Stop stays under the expression limit: an approved plan, approval on, eight people', async () => {
+    const ids = ['alice', 'p_bob', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']
+    const members = Object.fromEntries(ids.map((id, i) => [id, id === 'alice' ? group.members.alice : { name: `P${i}`, color: '#222' }]))
+    await withGroup({ requireApproval: true, members })
+    const splits = Object.fromEntries(ids.map((id) => [id, 625]))
+    const big = { ...tpl, splits, emi: { total: 60000, months: 12, n: 1 }, requiresApproval: true, approvals: { bob: true }, updatedBy: 'alice' }
+    const { recurrence: _x, ...stopped } = big
+    await seed(stopped)
+    // the app's Undo writes the whole template back, as it was before Stop
+    await assertSucceeds(setDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { ...big, updatedAt: 2 }))
+    // and with a pay-off in place, the same write is refused
+    await seed(stopped)
+    await seed(
+      { ...copyOf(4, '2026-03-20'), id: 'e1_payoff', amount: 45000, paidBy: { alice: 45000 }, splits, emi: { total: 60000, months: 12, n: 4, payoff: true } },
+      'e1_payoff',
+    )
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { ...big, updatedAt: 3 }))
+  })
+
   it('a paid-off plan can never repeat again, by an edit or a schedule-only write', async () => {
     const payoff = {
       ...copyOf(4, '2026-03-20'),

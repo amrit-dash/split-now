@@ -640,20 +640,24 @@ export interface EntryModes {
  * EMI shows while the feature is on or the expense already is one (or the draft is one, so the
  * control always shows what's set), never on an instalment copy, and not for a repeat that
  * already has copies (they sit on the instalments' dates). Money received shows when the editor
- * offers it (`received`: the flag, personal wallet, capture rules stay in the editor). A plan that
+ * offers it (`received`: the flag, personal wallet, capture rules stay in the editor). A saved money
+ * received entry stays one (the rules keep its kind), so it offers nothing else; `noEmi` hides EMI
+ * where it makes no sense (a captured payment, claiming an open item). A plan that
  * can't change any more (a second instalment, stopped or ended: emiReadOnly) shows EMI picked with
  * the others disabled; validate would refuse the switch anyway.
  */
 export function entryModes(a: {
   emiOn: boolean
   received: boolean
+  /** a captured payment or an open item being claimed: no EMI there */
+  noEmi?: boolean
   draft: Pick<Draft, 'repeat' | 'received'>
   existing?: Expense
   all?: Expense[]
 }): EntryModes | undefined {
   const mode = entryModeOf(a.draft)
-  if (a.existing?.recurringFrom) return undefined
-  const emi = mode === 'emi' || ((a.emiOn || !!a.existing?.emi) && !repeatHasCopies(a.existing, a.all))
+  if (a.existing?.recurringFrom || (a.existing && isReceived(a.existing))) return undefined
+  const emi = mode === 'emi' || (!a.noEmi && (a.emiOn || !!a.existing?.emi) && !repeatHasCopies(a.existing, a.all))
   const values: EntryMode[] = ['expense', ...(emi ? (['emi'] as const) : []), ...(a.received || mode === 'received' ? (['received'] as const) : [])]
   if (values.length < 2) return undefined
   const fixed = mode === 'emi' && emiReadOnly(a.existing, a.all)
@@ -805,7 +809,12 @@ export interface SaveCtx extends DraftCtx {
   now: number
 }
 
-const EMI_CURRENCY = 'An EMI is in the group’s currency'
+export const EMI_CURRENCY = 'An EMI is in the group’s currency'
+
+/** Said under the amount as soon as an EMI is in another currency, not only after Save (validate says it then). */
+export function emiCurrencyNote(d: Pick<Draft, 'repeat' | 'cur'>, groupCurrency: string): string | undefined {
+  return d.repeat === 'emi' && d.cur !== groupCurrency ? EMI_CURRENCY : undefined
+}
 
 /**
  * The expense to store. Converts a foreign-currency draft to the group currency once, here

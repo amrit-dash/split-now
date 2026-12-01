@@ -115,6 +115,7 @@ export function Segmented<T extends string>({
   label,
   testId,
   fit = false,
+  id,
 }: {
   value: T
   /** `disabled`: shown but not choosable (a fixed EMI plan can't switch to Money spent) */
@@ -124,6 +125,8 @@ export function Segmented<T extends string>({
   testId?: string
   /** size every option to its label even with fewer than four (Money spent | EMI | Money received on a phone) */
   fit?: boolean
+  /** for focusing the control from an error (the expense form's repeat error) */
+  id?: string
 }) {
   const wrap = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<{ x: number; w: number } | null>(null)
@@ -154,6 +157,8 @@ export function Segmented<T extends string>({
   return (
     <div
       ref={wrap}
+      id={id}
+      tabIndex={id ? -1 : undefined}
       role="radiogroup"
       aria-label={label}
       data-testid={testId}

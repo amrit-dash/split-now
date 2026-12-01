@@ -39,6 +39,7 @@ import {
   emiPlanNote,
   splitPreview,
   entryModes,
+  emiCurrencyNote,
   emiMonthsPick,
   emiPlanBar,
   repeatSummary,
@@ -1099,6 +1100,24 @@ describe('EMI', () => {
     expect(entryModes({ emiOn: true, received: true, draft: plain, existing: copy, all: [rep, copy] })).toBeUndefined()
     // A draft already on EMI keeps showing it.
     expect(values(entryModes({ emiOn: false, received: false, draft: { repeat: 'emi', received: false } }))).toEqual(['expense', 'emi'])
+  })
+
+  it('a saved money received entry stays one: no other choice is offered', () => {
+    const got = expense({ kind: 'received' })
+    expect(entryModes({ emiOn: true, received: true, draft: { repeat: 'never', received: true }, existing: got, all: [got] })).toBeUndefined()
+  })
+
+  it('no EMI on a captured payment or an open item being claimed', () => {
+    const plain = { repeat: 'never' as const, received: false }
+    expect(entryModes({ emiOn: true, received: false, noEmi: true, draft: plain })).toBeUndefined()
+    const values = entryModes({ emiOn: true, received: true, noEmi: true, draft: plain })?.choices.map((c) => c.value)
+    expect(values).toEqual(['expense', 'received'])
+  })
+
+  it('says up front that an EMI is in the group’s currency', () => {
+    expect(emiCurrencyNote({ repeat: 'emi', cur: 'USD' }, 'INR')).toBe('An EMI is in the group’s currency')
+    expect(emiCurrencyNote({ repeat: 'emi', cur: 'INR' }, 'INR')).toBeUndefined()
+    expect(emiCurrencyNote({ repeat: 'never', cur: 'USD' }, 'INR')).toBeUndefined()
   })
 
   it('a fixed plan shows EMI picked with the other choices disabled', () => {

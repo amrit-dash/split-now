@@ -8,7 +8,7 @@ import { IconFace } from '@/components/IconFace'
 import { useLongPress } from '@/hooks/useLongPress'
 import { centsToInput, currencySymbol } from '@/lib/money'
 import type { Action, Draft, Errors } from '@/lib/expense-draft'
-import { draftEmoji, EMI_MONTH_CHIPS, emiMonthsPick } from '@/lib/expense-draft'
+import { draftEmoji, EMI_MONTH_CHIPS, emiCurrencyNote, emiMonthsPick } from '@/lib/expense-draft'
 import { addDaysISO, quickDay, type Suggestion } from '@/lib/recents'
 import { todayISO } from '@/lib/id'
 import { formatDate } from '@/lib/locale'
@@ -106,6 +106,10 @@ export function AmountCard({
   // One strip: the scanned receipt first (badged), then the attached ones; five at most.
   const strip = photoStrip({ scan: hasReceipt ? { src: photoSrc, saved: photo === 'saved' } : null, attached })
   const line = stripLine({ scan: hasReceipt, attached: attached.length })
+  // An EMI is in the group's currency: on it, the symbol is shown but not changeable; on another
+  // one (picked before EMI), it stays changeable and the note says why it must go back.
+  const curNote = errors.cur ? undefined : emiCurrencyNote(draft, group.currency)
+  const curLocked = emi.fixed || (emi.on && draft.cur === group.currency)
   return (
     <div className="card mt-3 p-5">
       <div className="flex items-center gap-3">
@@ -193,9 +197,9 @@ export function AmountCard({
           type="button"
           id="expense-currency"
           onClick={onOpenCurrency}
-          disabled={emi.fixed}
+          disabled={curLocked}
           className={`min-h-11 min-w-11 shrink-0 rounded-xl pl-1 pr-0.5 font-extrabold leading-none tracking-tight transition active:scale-95 ${currencySymbol(draft.cur).length > 2 ? 'text-3xl' : 'text-5xl'} ${fx.foreign ? 'text-brand-600 dark:text-brand-300' : 'text-muted'}`}
-          aria-label={`Currency: ${draft.cur}. Change`}
+          aria-label={curLocked ? `Currency: ${draft.cur}, the group’s currency for an EMI` : `Currency: ${draft.cur}. Change`}
           aria-haspopup="dialog"
           data-testid="amount-currency"
         >
@@ -226,6 +230,11 @@ export function AmountCard({
       {errors.cur && (
         <p role="alert" className="neg mt-1 text-sm">
           {errors.cur}
+        </p>
+      )}
+      {curNote && (
+        <p className="neg mt-1 text-sm" data-testid="emi-currency-note">
+          {curNote}
         </p>
       )}
       {emi.on && <EmiFields draft={draft} dispatch={dispatch} errors={errors} emi={emi} />}
@@ -478,7 +487,7 @@ function PlanBar({ months, filled, segments, fixed }: { months: number; filled: 
   return (
     <div role="img" aria-label={label} className="flex h-2 gap-0.5" data-testid="emi-bar">
       {segments === null ? (
-        <div className="relative h-full flex-1 overflow-hidden rounded-full bg-fill/15">
+        <div className="relative h-full flex-1 overflow-hidden rounded-full bg-fill/15 dark:bg-fill-400/35">
           <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(filled / months) * 100}%`, backgroundImage: gradient }} />
         </div>
       ) : (
@@ -486,7 +495,7 @@ function PlanBar({ months, filled, segments, fixed }: { months: number; filled: 
           <div
             // biome-ignore lint/suspicious/noArrayIndexKey: the segments are the months, in order
             key={i}
-            className={`h-full flex-1 rounded-full ${i < filled ? '' : 'bg-fill/15'}`}
+            className={`h-full flex-1 rounded-full ${i < filled ? '' : 'bg-fill/15 dark:bg-fill-400/35'}`}
             style={
               i < filled
                 ? {
