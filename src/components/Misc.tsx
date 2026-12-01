@@ -114,12 +114,16 @@ export function Segmented<T extends string>({
   onChange,
   label,
   testId,
+  fit = false,
 }: {
   value: T
-  options: Array<{ value: T; label: ReactNode }>
+  /** `disabled`: shown but not choosable (a fixed EMI plan can't switch to Money spent) */
+  options: Array<{ value: T; label: ReactNode; disabled?: boolean; testId?: string }>
   onChange: (v: T) => void
   label?: string
   testId?: string
+  /** size every option to its label even with fewer than four (Money spent | EMI | Money received on a phone) */
+  fit?: boolean
 }) {
   const wrap = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState<{ x: number; w: number } | null>(null)
@@ -146,7 +150,7 @@ export function Segmented<T extends string>({
     const id = requestAnimationFrame(() => setMoving(true))
     return () => cancelAnimationFrame(id)
   }, [box, moving])
-  const many = options.length >= 4
+  const many = fit || options.length >= 4
   return (
     <div
       ref={wrap}
@@ -173,8 +177,10 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={value === o.value}
+          disabled={o.disabled}
+          data-testid={o.testId}
           onClick={() => onChange(o.value)}
-          className={`relative min-h-10 min-w-0 whitespace-nowrap rounded-xl ${many ? 'flex-auto px-2' : 'flex-1 px-3'} py-2 text-sm font-semibold transition-colors ${value === o.value ? `text-slate-900 dark:text-white ${box ? '' : 'bg-white shadow-sm dark:bg-ink-700'}` : 'text-slate-600 dark:text-slate-400'}`}
+          className={`relative min-h-10 min-w-0 whitespace-nowrap rounded-xl ${many ? 'flex-auto px-2' : 'flex-1 px-3'} py-2 text-sm font-semibold transition-colors disabled:opacity-40 ${value === o.value ? `text-slate-900 dark:text-white ${box ? '' : 'bg-white shadow-sm dark:bg-ink-700'}` : 'text-slate-600 dark:text-slate-400'}`}
         >
           {o.label}
         </button>

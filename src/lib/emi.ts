@@ -1,7 +1,7 @@
 import type { Cents, Expense, Group, SplitInput } from '@/types'
 import { reallocate } from './fx'
 import { todayISO } from './id'
-import { formatMoney } from './money'
+import { formatEmiMoney } from './money'
 import { emiPart, nthOccurrence, planCatchUp } from './recurrence'
 import { allocate } from './splits'
 import { isDisputed, isTrashed, pendingApprovers } from './trust'
@@ -95,11 +95,11 @@ export function scaleSplitInput(input: SplitInput | undefined, from: Cents, to: 
 
 /**
  * What an approver is agreeing to on an EMI plan (the template): the whole plan, since that is what
- * the approval threshold judges ("EMI · ₹60,000.00 over 12 months"). Nothing for an instalment.
+ * the approval threshold judges ("EMI · ₹60,000 over 12 months"). Nothing for an instalment.
  */
 export function emiApprovalLine(e: Pick<Expense, 'emi' | 'recurringFrom'>, currency: string): string | undefined {
   if (!e.emi || e.recurringFrom) return undefined
-  return `EMI · ${formatMoney(e.emi.total, currency)} over ${e.emi.months} months`
+  return `EMI · ${formatEmiMoney(e.emi.total, currency)} over ${e.emi.months} months`
 }
 
 export function emiLabel(e: Pick<Expense, 'emi'>): string | undefined {
@@ -150,6 +150,17 @@ export function payOffDraft(template: Expense, all: Expense[], today: string, no
   const base: Expense = { ...rest, id: `${template.id}_payoff`, date: today, recurringFrom: template.id, createdAt: now, updatedAt: now }
   const payoff = emiPart(template, base, left, { total: emi.total, months: emi.months, n: added + 1, payoff: true })
   return { occurrences, payoff, template: { ...template, recurrence: undefined } }
+}
+
+/**
+ * Whether an EMI template's schedule may be put back (the Undo after Stop): not once the plan has a
+ * pay-off, which ended it for good (firestore.rules refuses `recurrence` coming back then too).
+ * Anything that isn't an EMI template can always repeat again.
+ */
+export function emiCanRestart(template: Pick<Expense, 'id' | 'emi' | 'recurringFrom'>, all: Pick<Expense, 'id'>[]): boolean {
+  if (!template.emi || template.recurringFrom) return true
+  const payoff = `${template.id}_payoff`
+  return !all.some((e) => e.id === payoff)
 }
 
 export type EmiCardState = 'running' | 'stopped' | 'paidOff' | 'done'

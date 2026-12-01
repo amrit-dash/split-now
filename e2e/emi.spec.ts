@@ -1,5 +1,5 @@
 /**
- * EMI in demo mode: add one from the expense form (More → Repeat → EMI, Total and Months), see
+ * EMI in demo mode: add one from the expense form (the EMI choice at the top, Total and the Months chips), see
  * instalment 1 in the group, then pay off the rest and see the plan end. The seeded phone EMI in
  * the flat shows catch-up adding the months already due. Selectors prefer testids and roles.
  */
@@ -34,13 +34,19 @@ test('add an EMI, see instalment 1 in the group, pay off the rest and see it end
   await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Laptop')
   await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('12000')
 
-  await page.getByTestId('more-card').locator('button[aria-expanded]').first().click()
-  await page.locator('#expense-repeat').click()
-  await page.getByRole('option', { name: 'EMI' }).click()
-  // The amount is now the plan's total.
+  await page.getByTestId('emi-mode').click()
+  await expect(page.getByTestId('emi-mode')).toHaveAttribute('aria-checked', 'true')
+  // The amount is now the plan's total, and 12 months is picked to start with.
   await expect(page.getByLabel(/^Total in /)).toHaveValue(/12,?000/)
-  await page.locator('#emi-months').fill('12')
-  await expect(page.getByTestId('emi-plan')).toBeVisible()
+  await expect(page.getByTestId('emi-months-12')).toHaveAttribute('aria-checked', 'true')
+  await page.getByTestId('emi-months-6').click()
+  await expect(page.getByTestId('emi-plan')).toContainText('₹2,000 a month · 6 instalments')
+  await page.getByTestId('emi-months-12').click()
+  await expect(page.getByTestId('emi-plan')).toContainText('₹1,000 a month · 12 instalments')
+  await expect(page.getByTestId('emi-bar')).toBeVisible()
+  // Repeat isn't offered in the More card for an EMI.
+  await page.getByTestId('more-card').locator('button[aria-expanded]').first().click()
+  await expect(page.locator('#expense-repeat')).toHaveCount(0)
   await page.getByTestId('expense-save').click()
 
   await expect(page).toHaveURL(/\/groups\/g_goa$/)

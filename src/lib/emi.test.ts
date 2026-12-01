@@ -4,6 +4,7 @@ import {
   EMI_ENDED,
   EMI_PAYOFF_MISMATCH,
   emiApprovalLine,
+  emiCanRestart,
   emiCard,
   emiCatchUpBlocked,
   emiChip,
@@ -250,11 +251,22 @@ describe('payOffRefusal', () => {
 
 describe('emiApprovalLine', () => {
   it('spells out the whole plan for a template, which is what the OK is for', () => {
-    expect(emiApprovalLine({ emi: { total: 6000000, months: 12, n: 1 } }, 'INR')).toBe('EMI · ₹60,000.00 over 12 months')
+    expect(emiApprovalLine({ emi: { total: 6000000, months: 12, n: 1 } }, 'INR')).toBe('EMI · ₹60,000 over 12 months')
   })
   it('is nothing for an instalment or a plain expense', () => {
     expect(emiApprovalLine({ emi: { total: 6000000, months: 12, n: 2 }, recurringFrom: 'e1' }, 'INR')).toBeUndefined()
     expect(emiApprovalLine({}, 'INR')).toBeUndefined()
+  })
+})
+
+describe('emiCanRestart', () => {
+  it('refuses to put a paid-off plan back on its schedule (the Undo after Stop)', () => {
+    const tpl = { id: 'e1', emi: { total: 6000000, months: 12, n: 1 } }
+    expect(emiCanRestart(tpl, [tpl])).toBe(true)
+    expect(emiCanRestart(tpl, [tpl, { id: 'e1_payoff' }])).toBe(false)
+    expect(emiCanRestart(tpl, [tpl, { id: 'e2_payoff' }])).toBe(true)
+    // an ordinary repeat or an instalment: nothing to check
+    expect(emiCanRestart({ id: 'r1' }, [{ id: 'r1_payoff' }])).toBe(true)
   })
 })
 

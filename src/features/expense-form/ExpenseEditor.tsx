@@ -57,12 +57,17 @@ import {
   type Draft,
   type ErrorKey,
   type SeedArgs,
+  type EntryMode,
   draftAutoEmoji,
   draftEmoji,
   draftIconFields,
+  emiAddedNow,
+  emiPlanBar,
+  emiPlanNote,
   emiReadOnly,
+  emiSummary,
+  entryModes,
   needsAutoPick,
-  repeatOptions,
 } from '@/lib/expense-draft'
 import { GroupIcon } from '@/components/GroupIcon'
 import { IconFace } from '@/components/IconFace'
@@ -98,11 +103,11 @@ const ERROR_TARGET: Record<ErrorKey, string> = {
   split: 'split-card',
   fx: 'fx-line',
   until: 'repeat-until',
-  // EMI (src/lib/expense-draft.ts): Months and Repeat sit in the More card, the date and currency by the amount.
+  // EMI (src/lib/expense-draft.ts): its Months sit under the Total, its errors under the choice at the top.
   cur: 'expense-currency',
   date: 'expense-date',
   months: 'emi-months',
-  repeat: 'expense-repeat',
+  repeat: 'expense-kind',
 }
 
 /**
@@ -176,7 +181,7 @@ export function ExpenseEditor({
   const dupOn = useFlag('duplicates')
   // Money received (shared/received.ts): offered for a new entry while the flag is on; an existing one keeps its switch.
   const receivedOn = useFlag('moneyReceived')
-  // EMI: offered in Repeat while the flag is on. The group's expenses, trashed ones included, say
+  // EMI: its own choice at the top while the flag is on. The group's expenses, trashed ones included, say
   // whether a plan already has a second instalment (then it's fixed) or a repeat has copies.
   const emiOn = useFlag('emi')
   const allExpenses = useAllExpenses(group.id) ?? undefined
@@ -336,6 +341,8 @@ export function ExpenseEditor({
   usePageTitle(title)
   // Simple offers it too (owner, Oct 2026); only the group menu's Money received stays Advanced.
   const showReceived = !personal && !capture && !openItem && (existing ? isReceived(existing) : receivedOn || draft.received)
+  // Money spent | EMI | Money received (src/lib/expense-draft.ts entryModes); shown in Simple too.
+  const modes = entryModes({ emiOn, received: showReceived, draft, existing, all: allExpenses })
   const [asOpenItem, setAsOpenItem] = useState(false)
 
   // Duplicate warning: the same amount within a day, with a similar description, already in this group.
@@ -430,6 +437,16 @@ export function ExpenseEditor({
   // `existing` and `all` let validate and toExpense keep an EMI's fixed plan; while the expenses load, a plan counts as fixed.
   const ctx = { group, order, me, personal, existing, all: allExpenses }
   const planFixed = emiReadOnly(existing, allExpenses) && draft.repeat === 'emi'
+  const emiOnForm = draft.repeat === 'emi'
+  // The EMI fields in the amount card: the plan spelled out, the bar, and what's added now.
+  const emiView = {
+    on: emiOnForm,
+    fixed: planFixed,
+    plan: emiOnForm ? emiSummary(draft, group.currency) : undefined,
+    addedNow: emiOnForm && !planFixed ? emiAddedNow(draft, existing) : 0,
+    note: planFixed ? emiPlanNote(existing, allExpenses) : undefined,
+    bar: emiOnForm ? emiPlanBar(draft, existing, allExpenses) : undefined,
+  }
   const preview = useMemo(() => selectSplits(draft, order, me, personal), [draft, order, me, personal])
   const errors = submitted ? validate(draft, ctx) : {}
 
@@ -590,18 +607,16 @@ export function ExpenseEditor({
         {!existing && <span className="text-sm font-semibold text-brand-600 dark:text-brand-300">Change</span>}
       </button>
 
-      {/* Expense or money received first: it decides what the card below is. */}
-      {showReceived && (
+      {/* Money spent, EMI or money received first: it decides what the cards below are. */}
+      {modes && (
         <div className="mt-3">
-          <Segmented<'expense' | 'received'>
-            label="What is it"
-            value={draft.received ? 'received' : 'expense'}
-            onChange={(v) => dispatch({ type: 'received', on: v === 'received' })}
-            options={[
-              { value: 'expense', label: 'Money spent' },
-              { value: 'received', label: 'Money received' },
-            ]}
+          <Segmented<EntryMode>
+            label={modes.label}
+            value={modes.mode}
+            onChange={(v) => dispatch({ type: 'mode', mode: v })}
+            options={modes.choices.map((c) => ({ value: c.value, label: c.label, disabled: c.disabled, testId: `${c.value}-mode` }))}
             testId="expense-kind"
+            fit={modes.choices.length > 2}
           />
           {draft.received && (
             <HintText
@@ -609,6 +624,18 @@ export function ExpenseEditor({
               as="p"
               className="text-muted mt-2 px-1 text-xs"
             />
+          )}
+          {emiOnForm && !planFixed && (
+            <HintText
+              hint={{ full: 'A total paid in equal monthly instalments. Each month’s instalment is added to the group on its date.', tier: 'key' }}
+              as="p"
+              className="text-muted mt-2 px-1 text-xs"
+            />
+          )}
+          {emiOnForm && errors.repeat && (
+            <p role="alert" className="neg mt-2 px-1 text-sm">
+              {errors.repeat}
+            </p>
           )}
         </div>
       )}
@@ -646,7 +673,7 @@ export function ExpenseEditor({
         onOpenPhoto={setViewing}
         scannedItems={scanned?.parsed.items.length ?? 0}
         onAssignItems={assignItems}
-        emi={{ on: draft.repeat === 'emi', fixed: planFixed }}
+        emi={emiView}
         onSplitAtTable={splitAtTable}
       />
       <input
@@ -749,16 +776,7 @@ export function ExpenseEditor({
         </>
       )}
 
-      <MoreCard
-        draft={draft}
-        dispatch={dispatch}
-        existing={existing}
-        errors={errors}
-        options={repeatOptions({ emiOn, draft, existing, all: allExpenses })}
-        planFixed={planFixed}
-        currency={group.currency}
-        all={allExpenses}
-      />
+      <MoreCard draft={draft} dispatch={dispatch} existing={existing} errors={errors} />
 
       {/* Open items are a niche path: the Minimal look leaves the offer out. */}
       {openItemsOn && !existing && !capture && !openItem && !personal && (

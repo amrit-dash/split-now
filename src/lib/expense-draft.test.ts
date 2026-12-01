@@ -38,7 +38,9 @@ import {
   emiReadOnly,
   emiPlanNote,
   splitPreview,
-  repeatOptions,
+  entryModes,
+  emiMonthsPick,
+  emiPlanBar,
   repeatSummary,
   REPEAT_LABEL,
   REPEAT_OPTIONS,
@@ -860,8 +862,8 @@ describe('EMI', () => {
     ...extra,
   })
 
-  it('offers EMI between Monthly and Yearly', () => {
-    expect(REPEAT_OPTIONS).toEqual(['never', 'weekly', 'fortnightly', 'monthly', 'emi', 'yearly'])
+  it('keeps EMI out of the Repeat dropdown (it is its own choice at the top)', () => {
+    expect(REPEAT_OPTIONS).toEqual(['never', 'weekly', 'fortnightly', 'monthly', 'yearly'])
     expect(REPEAT_LABEL.emi).toBe('EMI')
     expect(seed().months).toBe('')
     expect(reduce(seed(), { type: 'months', months: '6' }).months).toBe('6')
@@ -1061,32 +1063,96 @@ describe('EMI', () => {
   })
 
   it('sums up the plan', () => {
-    expect(emiSummary(emiDraft({ date: '2026-11-05' }), 'INR')).toBe('₹5,000.00 a month · 12 instalments · last on 5 Oct 2027')
+    expect(emiSummary(emiDraft({ date: '2026-11-05' }), 'INR')).toBe('₹5,000 a month · 12 instalments · last on 5 Oct 2027')
     expect(emiSummary(emiDraft({ amount: 6000004, date: '2026-11-05' }), 'INR')).toBe(
-      '₹5,000.00 a month · 12 instalments · last on 5 Oct 2027 · first 4 are ₹5,000.01',
+      '₹5,000 a month · 12 instalments · last on 5 Oct 2027 · first 4 are ₹5,000.01',
+    )
+    expect(emiSummary(emiDraft({ amount: 2000000, months: '12', date: '2026-11-05' }), 'INR')).toBe(
+      '₹1,666.66 a month · 12 instalments · last on 5 Oct 2027 · first 8 are ₹1,666.67',
     )
     expect(emiSummary(emiDraft({ months: '1' }), 'INR')).toBeUndefined()
     expect(emiSummary(emiDraft({ amount: undefined }), 'INR')).toBeUndefined()
     expect(emiSummary(emiDraft({ repeat: 'monthly' }), 'INR')).toBeUndefined()
   })
 
-  it('offers EMI only where it can be one', () => {
-    const noEmi = REPEAT_OPTIONS.filter((r) => r !== 'emi')
+  it('offers EMI at the top only where it can be one', () => {
     const plain = { repeat: 'never' as const, received: false }
-    expect(repeatOptions({ emiOn: true, draft: plain })).toEqual(REPEAT_OPTIONS)
-    expect(repeatOptions({ emiOn: false, draft: plain })).toEqual(noEmi)
-    expect(repeatOptions({ emiOn: true, draft: { ...plain, received: true } })).toEqual(noEmi)
+    const values = (m: ReturnType<typeof entryModes>) => m?.choices.map((c) => c.value)
+    expect(values(entryModes({ emiOn: true, received: true, draft: plain }))).toEqual(['expense', 'emi', 'received'])
+    expect(values(entryModes({ emiOn: true, received: false, draft: plain }))).toEqual(['expense', 'emi'])
+    expect(values(entryModes({ emiOn: false, received: true, draft: plain }))).toEqual(['expense', 'received'])
+    // one choice: no control at all
+    expect(entryModes({ emiOn: false, received: false, draft: plain })).toBeUndefined()
+    expect(entryModes({ emiOn: true, received: true, draft: plain })).toMatchObject({ mode: 'expense', label: 'What is it' })
+    expect(entryModes({ emiOn: true, received: true, draft: { repeat: 'emi', received: false } })?.mode).toBe('emi')
+    expect(entryModes({ emiOn: true, received: true, draft: { repeat: 'never', received: true } })?.mode).toBe('received')
     // Switched off by an admin: an expense that already is an EMI keeps the choice.
     const tpl = expense({ emi: { total: 240000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2026-11-01' } })
-    expect(repeatOptions({ emiOn: false, draft: plain, existing: tpl, all: [tpl] })).toEqual(REPEAT_OPTIONS)
+    expect(values(entryModes({ emiOn: false, received: false, draft: plain, existing: tpl, all: [tpl] }))).toEqual(['expense', 'emi'])
     // A repeat with copies (or one whose copies aren't known yet) can't become an EMI.
     const rep = expense({ recurrence: { freq: 'monthly', nextDate: '2026-12-01' } })
     const copy = expense({ id: 'e1_2026-11-01', recurringFrom: 'e1', date: '2026-11-01' })
-    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep, all: [rep, copy] })).toEqual(noEmi)
-    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep })).toEqual(noEmi)
-    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep, all: [rep] })).toEqual(REPEAT_OPTIONS)
+    expect(entryModes({ emiOn: true, received: false, draft: plain, existing: rep, all: [rep, copy] })).toBeUndefined()
+    expect(entryModes({ emiOn: true, received: false, draft: plain, existing: rep })).toBeUndefined()
+    expect(values(entryModes({ emiOn: true, received: false, draft: plain, existing: rep, all: [rep] }))).toEqual(['expense', 'emi'])
+    // never on an instalment copy
+    expect(entryModes({ emiOn: true, received: true, draft: plain, existing: copy, all: [rep, copy] })).toBeUndefined()
     // A draft already on EMI keeps showing it.
-    expect(repeatOptions({ emiOn: false, draft: { repeat: 'emi', received: false } })).toEqual(REPEAT_OPTIONS)
+    expect(values(entryModes({ emiOn: false, received: false, draft: { repeat: 'emi', received: false } }))).toEqual(['expense', 'emi'])
+  })
+
+  it('a fixed plan shows EMI picked with the other choices disabled', () => {
+    const tpl = expense({ emi: { total: 240000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2026-11-01' } })
+    const copy = expense({ id: 'e1_2026-11-01', recurringFrom: 'e1', date: '2026-11-01', emi: { total: 240000, months: 2, n: 2 } })
+    const draft = { repeat: 'emi' as const, received: false }
+    const locked = entryModes({ emiOn: true, received: false, draft, existing: tpl, all: [tpl, copy] })
+    expect(locked).toMatchObject({ mode: 'emi', label: 'What is it. This EMI plan is fixed' })
+    expect(locked?.choices).toEqual([
+      { value: 'expense', label: 'Money spent', disabled: true },
+      { value: 'emi', label: 'EMI', disabled: false },
+    ])
+    // stopped: fixed too
+    const stopped = { ...tpl, recurrence: undefined }
+    expect(entryModes({ emiOn: true, received: false, draft, existing: stopped, all: [stopped] })?.choices[0].disabled).toBe(true)
+    // still open (only instalment 1): it can switch
+    expect(entryModes({ emiOn: true, received: false, draft, existing: tpl, all: [tpl] })?.choices.every((c) => !c.disabled)).toBe(true)
+  })
+
+  it('switches mode: EMI starts at 12 months and turns money received off; leaving EMI repeats never', () => {
+    const d = reduce(reduce(seed(), { type: 'received', on: true }), { type: 'mode', mode: 'emi' })
+    expect(d).toMatchObject({ received: false, repeat: 'emi', months: '12' })
+    expect(reduce({ ...seed(), months: '6' }, { type: 'mode', mode: 'emi' }).months).toBe('6')
+    expect(reduce(d, { type: 'mode', mode: 'expense' })).toMatchObject({ received: false, repeat: 'never' })
+    expect(reduce(d, { type: 'mode', mode: 'received' })).toMatchObject({ received: true, repeat: 'never' })
+    // an ordinary repeat survives a switch between spent and received
+    const monthly = reduce(seed(), { type: 'repeat', repeat: 'monthly' })
+    expect(reduce(monthly, { type: 'mode', mode: 'received' })).toMatchObject({ received: true, repeat: 'monthly' })
+    expect(reduce(monthly, { type: 'mode', mode: 'expense' }).repeat).toBe('monthly')
+  })
+
+  it('picks the Months chip, or Other for anything else', () => {
+    expect(emiMonthsPick('12', false)).toBe(12)
+    expect(emiMonthsPick('3', false)).toBe(3)
+    expect(emiMonthsPick('24', false)).toBe(24)
+    expect(emiMonthsPick('18', false)).toBe('other')
+    expect(emiMonthsPick('', false)).toBe('other')
+    // Other tapped: Other stays picked even while the number matches a chip
+    expect(emiMonthsPick('12', true)).toBe('other')
+  })
+
+  it('draws the plan bar: a segment a month, the ones added now filled', () => {
+    // today's plan: instalment 1
+    expect(emiPlanBar(emiDraft({ date: '2026-10-08' }), undefined, [], '2026-10-08')).toEqual({ months: 12, filled: 1, segments: 12 })
+    // back-dated two months: instalments 1 to 3 are added now
+    expect(emiPlanBar(emiDraft({ date: '2026-08-08' }), undefined, [], '2026-10-08')).toEqual({ months: 12, filled: 3, segments: 12 })
+    // past 24 months: one continuous bar
+    expect(emiPlanBar(emiDraft({ months: '36', date: '2026-10-08' }), undefined, [], '2026-10-08')).toEqual({ months: 36, filled: 1, segments: null })
+    // a saved plan shows what's been added
+    const tpl = expense({ date: '2026-08-08', emi: { total: 6000000, months: 12, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2026-10-08' } })
+    const c2 = expense({ id: 'e1_2026-09-08', recurringFrom: 'e1', date: '2026-09-08', emi: { total: 6000000, months: 12, n: 2 } })
+    expect(emiPlanBar(emiDraft({ date: '2026-08-08' }), tpl, [tpl, c2], '2026-10-08')?.filled).toBe(2)
+    expect(emiPlanBar(emiDraft({ months: '1' }))).toBeUndefined()
+    expect(emiPlanBar(emiDraft({ repeat: 'monthly' }))).toBeUndefined()
   })
 
   it('drops EMI when it turns into money received', () => {
@@ -1112,10 +1178,10 @@ describe('EMI', () => {
     const name = (id: string) => ({ me: 'You', p: 'Priya', r: 'Rahul' })[id] ?? id
     const ord = ['me', 'p']
     // ₹60,000 over 12 months: instalment 1 is ₹5,000, ₹2,500 each
-    expect(splitPreview(emiDraft(), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹2,500.00 each a month')
+    expect(splitPreview(emiDraft(), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹2,500 each a month')
     expect(splitPreview(emiDraft(), { me: 4000000, p: 2000000 }, ord, name)).toBe('A month: You ₹3,333.33 · Priya ₹1,666.67')
     // the first instalments carry the odd paise: instalment 1 of ₹60,000.04 is ₹5,000.01
-    expect(splitPreview(emiDraft({ amount: 6000004 }), { me: 3000002, p: 3000002 }, ord, name)).toBe('A month: You ₹2,500.01 · Priya ₹2,500.00')
+    expect(splitPreview(emiDraft({ amount: 6000004 }), { me: 3000002, p: 3000002 }, ord, name)).toBe('A month: You ₹2,500.01 · Priya ₹2,500')
     // not an EMI, or the months aren't set yet: the share of the amount
     expect(splitPreview(emiDraft({ repeat: 'monthly' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')
     expect(splitPreview(emiDraft({ months: '' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')

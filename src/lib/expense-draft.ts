@@ -3,7 +3,7 @@ import { CATEGORIES } from './categories'
 import { expenseEmoji, guessExpenseIcon, isIcon } from './icons'
 import { cleanSvg } from '../../shared/svg-icon'
 import { cleanIconImage } from '../../shared/icon-ai'
-import { CURRENCIES, formatMoney, fromHundredths, minorDigits } from './money'
+import { CURRENCIES, formatEmiMoney, formatMoney, fromHundredths, minorDigits } from './money'
 import { convertExpense, reallocate, toOriginal, type FxRate } from './fx'
 import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiProgress, emiUntil, scaleSplitInput } from './emi'
 import { formatDate } from './locale'
@@ -110,10 +110,14 @@ export const SPLIT_TYPE_LABEL: Record<SplitType, string> = {
   itemized: 'Split by items',
 }
 
-/** Repeat's choices: a frequency, or an EMI (a total paid in equal monthly instalments, src/lib/emi.ts). */
+/**
+ * How the draft repeats: a frequency, or an EMI (a total paid in equal monthly instalments,
+ * src/lib/emi.ts). EMI is stored here but picked at the top of the form (entryModes), not in Repeat.
+ */
 export type Repeat = RecurrenceFreq | 'never' | 'emi'
 
-export const REPEAT_OPTIONS: Repeat[] = ['never', 'weekly', 'fortnightly', 'monthly', 'emi', 'yearly']
+/** Repeat's dropdown in the More card: the frequencies only (EMI is its own choice, owner Dec 2026). */
+export const REPEAT_OPTIONS: Repeat[] = ['never', 'weekly', 'fortnightly', 'monthly', 'yearly']
 
 export const REPEAT_LABEL: Record<Repeat, string> = { never: 'Never', ...FREQ_LABEL, emi: 'EMI' }
 
@@ -300,6 +304,8 @@ export type Action =
   /** the AI's pick for the automatic icon; ignored once the description has changed, and its category only while none was chosen */
   | { type: 'autoPick'; title: string; icon?: string; category?: Category }
   | { type: 'received'; on: boolean }
+  /** the choice at the top of the form: Money spent, EMI or Money received (entryModes) */
+  | { type: 'mode'; mode: EntryMode }
   | { type: 'currency'; cur: string }
   | { type: 'date'; date: string }
   | { type: 'notes'; notes: string }
@@ -375,8 +381,12 @@ export function reduce(d: Draft, a: Action): Draft {
       return { ...d, ...(isIcon(a.icon) ? { autoIcon: a.icon } : {}), category }
     }
     case 'received':
-      // Money received is never an EMI (Repeat stops offering it), so a picked EMI goes back to Never.
+      // Money received is never an EMI, so a picked EMI goes back to Never.
       return { ...d, received: a.on, repeat: a.on && d.repeat === 'emi' ? 'never' : d.repeat }
+    case 'mode':
+      // EMI starts at 12 months (the chip picked) unless months were already typed; leaving it repeats never.
+      if (a.mode === 'emi') return { ...d, received: false, repeat: 'emi', months: d.months.trim() ? d.months : String(EMI_DEFAULT_MONTHS) }
+      return { ...d, received: a.mode === 'received', repeat: d.repeat === 'emi' ? 'never' : d.repeat }
     case 'currency': {
       if (a.cur === d.cur) return d
       const f = (v: Cents) => rescaleMinor(v, d.cur, a.cur)
@@ -605,19 +615,82 @@ export function emiSummary(d: Draft, currency: string): string | undefined {
   if (d.repeat !== 'emi' || !validAmount(d) || !months || d.amount < months) return undefined
   const base = emiInstalment(d.amount, months, months)
   const extra = d.amount % months
-  const line = `${formatMoney(base, currency)} a month · ${months} instalments · last on ${formatDate(emiUntil(d.date, months), 'dayYear')}`
-  return extra ? `${line} · first ${extra} are ${formatMoney(base + 1, currency)}` : line
+  const line = `${formatEmiMoney(base, currency)} a month · ${months} instalments · last on ${formatDate(emiUntil(d.date, months), 'dayYear')}`
+  return extra ? `${line} · first ${extra} are ${formatEmiMoney(base + 1, currency)}` : line
+}
+
+/** The choice at the top of Add expense: Money spent, EMI (its own mode, owner Dec 2026) or Money received. */
+export type EntryMode = 'expense' | 'emi' | 'received'
+
+export const ENTRY_MODE_LABEL: Record<EntryMode, string> = { expense: 'Money spent', emi: 'EMI', received: 'Money received' }
+
+export function entryModeOf(d: Pick<Draft, 'repeat' | 'received'>): EntryMode {
+  return d.received ? 'received' : d.repeat === 'emi' ? 'emi' : 'expense'
+}
+
+export interface EntryModes {
+  mode: EntryMode
+  /** the radio group's accessible name; says so when a fixed plan can't switch */
+  label: string
+  choices: Array<{ value: EntryMode; label: string; disabled: boolean }>
 }
 
 /**
- * Repeat's choices on this form. EMI is offered while the feature is on (or the expense already is
- * one), never for money received, and not for a repeat that already has copies. A draft that is
- * already an EMI keeps the choice so the picker always shows what's set; validate says what's wrong.
+ * The Money spent | EMI | Money received control, or undefined when it would offer one choice.
+ * EMI shows while the feature is on or the expense already is one (or the draft is one, so the
+ * control always shows what's set), never on an instalment copy, and not for a repeat that
+ * already has copies (they sit on the instalments' dates). Money received shows when the editor
+ * offers it (`received`: the flag, personal wallet, capture rules stay in the editor). A plan that
+ * can't change any more (a second instalment, stopped or ended: emiReadOnly) shows EMI picked with
+ * the others disabled; validate would refuse the switch anyway.
  */
-export function repeatOptions(a: { emiOn: boolean; draft: Pick<Draft, 'repeat' | 'received'>; existing?: Expense; all?: Expense[] }): Repeat[] {
-  if (a.draft.repeat === 'emi') return REPEAT_OPTIONS
-  const emi = (a.emiOn || !!a.existing?.emi) && !a.draft.received && !repeatHasCopies(a.existing, a.all)
-  return emi ? REPEAT_OPTIONS : REPEAT_OPTIONS.filter((r) => r !== 'emi')
+export function entryModes(a: {
+  emiOn: boolean
+  received: boolean
+  draft: Pick<Draft, 'repeat' | 'received'>
+  existing?: Expense
+  all?: Expense[]
+}): EntryModes | undefined {
+  const mode = entryModeOf(a.draft)
+  if (a.existing?.recurringFrom) return undefined
+  const emi = mode === 'emi' || ((a.emiOn || !!a.existing?.emi) && !repeatHasCopies(a.existing, a.all))
+  const values: EntryMode[] = ['expense', ...(emi ? (['emi'] as const) : []), ...(a.received || mode === 'received' ? (['received'] as const) : [])]
+  if (values.length < 2) return undefined
+  const fixed = mode === 'emi' && emiReadOnly(a.existing, a.all)
+  return {
+    mode,
+    label: fixed ? 'What is it. This EMI plan is fixed' : 'What is it',
+    choices: values.map((v) => ({ value: v, label: ENTRY_MODE_LABEL[v], disabled: fixed && v !== 'emi' })),
+  }
+}
+
+/** Months as chips under an EMI's Total; anything else is typed under Other. */
+export const EMI_MONTH_CHIPS = [3, 6, 12, 24] as const
+export const EMI_DEFAULT_MONTHS = 12
+
+/** Which Months chip is picked: a chip's number, or 'other' (typed, empty, or Other tapped). */
+export function emiMonthsPick(months: string, otherOpen: boolean): number | 'other' {
+  const n = Number(months.trim())
+  return !otherOpen && (EMI_MONTH_CHIPS as readonly number[]).includes(n) ? n : 'other'
+}
+
+/**
+ * The plan bar under Months: one segment a month (a continuous bar past 24, where segments would
+ * be slivers), `filled` of them in the accent: the instalments added the moment it's saved (a
+ * back-dated plan adds the months already due; a new one at least instalment 1), or those already
+ * added on a plan that exists. Undefined without a valid number of months.
+ */
+export function emiPlanBar(
+  d: Pick<Draft, 'repeat' | 'date' | 'months'>,
+  existing?: Expense,
+  all: Expense[] = [],
+  today = todayISO(),
+): { months: number; filled: number; segments: number | null } | undefined {
+  const months = emiMonths(d)
+  if (d.repeat !== 'emi' || !months) return undefined
+  const saved = existing?.emi && !existing.recurringFrom && existing.date === d.date ? emiProgress(existing, all).added : 0
+  const filled = Math.min(months, Math.max(1, saved, emiAddedNow(d, existing, today)))
+  return { months, filled, segments: months > 24 ? null : months }
 }
 
 /**
@@ -650,11 +723,13 @@ export function splitPreview(d: Draft, splits: Record<MemberId, Cents> | undefin
   const shown = monthly ? reallocate(splits, emiInstalment(d.amount as Cents, months, 1)) : splits
   const parts = order.filter((id) => shown[id] !== undefined).map((id) => [id, shown[id]] as const)
   const same = parts.length > 1 && parts.every(([, v]) => v === parts[0][1])
+  // An EMI's monthly shares drop ".00" like its other lines (formatEmiMoney).
+  const money = (v: Cents) => (monthly ? formatEmiMoney(v, d.cur) : formatMoney(v, d.cur))
   const line = same
-    ? `${formatMoney(parts[0][1], d.cur)} each`
+    ? `${money(parts[0][1])} each`
     : parts
         .slice(0, 3)
-        .map(([id, v]) => `${name(id)} ${formatMoney(v, d.cur)}`)
+        .map(([id, v]) => `${name(id)} ${money(v)}`)
         .join(' · ') + (parts.length > 3 ? ` · +${parts.length - 3}` : '')
   // "a month" goes where a narrow card won't cut it off: after "each", else in front of the list.
   if (!monthly) return line
@@ -993,7 +1068,7 @@ export function hydrateDraft(stored: Partial<Draft>, base: Draft, order: MemberI
   if (typeof d.cur !== 'string' || !d.cur) d.cur = base.cur
   if (typeof d.amount !== 'number' || !Number.isFinite(d.amount)) d.amount = undefined
   if (!(d.splitType in SPLIT_TYPE_LABEL)) d.splitType = base.splitType
-  if (!REPEAT_OPTIONS.includes(d.repeat)) d.repeat = 'never'
+  if (!REPEAT_OPTIONS.includes(d.repeat) && d.repeat !== 'emi') d.repeat = 'never'
   if (typeof d.months !== 'string') d.months = ''
   if (!(d.category in CATEGORIES)) d.category = base.category
   if (!isIcon(d.icon)) delete d.icon

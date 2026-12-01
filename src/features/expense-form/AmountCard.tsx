@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { ImagePlus, Paperclip, ReceiptText, ScanText, Users, X } from 'lucide-react'
 import { type FormPhoto, formPhotosView, photoStrip, stripLine } from '@/lib/receipt-photo'
 import type { Group } from '@/types'
@@ -7,7 +8,7 @@ import { IconFace } from '@/components/IconFace'
 import { useLongPress } from '@/hooks/useLongPress'
 import { centsToInput, currencySymbol } from '@/lib/money'
 import type { Action, Draft, Errors } from '@/lib/expense-draft'
-import { draftEmoji } from '@/lib/expense-draft'
+import { draftEmoji, EMI_MONTH_CHIPS, emiMonthsPick } from '@/lib/expense-draft'
 import { addDaysISO, quickDay, type Suggestion } from '@/lib/recents'
 import { todayISO } from '@/lib/id'
 import { formatDate } from '@/lib/locale'
@@ -89,8 +90,11 @@ export function AmountCard({
   scannedItems: number
   onAssignItems: () => void
   onSplitAtTable: () => void
-  /** EMI picked in Repeat: the amount is the plan's Total; `fixed` when the plan can't change here */
-  emi: { on: boolean; fixed: boolean }
+  /**
+   * EMI picked at the top: the amount is the plan's Total, with Months, the plan line and its bar
+   * under it (ExpenseEditor works them out); `fixed` when the plan can't change here.
+   */
+  emi: EmiView
 }) {
   const fade = useEdgeFade()
   const today = todayISO()
@@ -224,6 +228,7 @@ export function AmountCard({
           {errors.cur}
         </p>
       )}
+      {emi.on && <EmiFields draft={draft} dispatch={dispatch} errors={errors} emi={emi} />}
       {fx.foreign && (
         <FxLine
           cur={draft.cur}
@@ -363,6 +368,136 @@ export function AmountCard({
             </button>
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+export interface EmiView {
+  on: boolean
+  fixed: boolean
+  /** "₹5,000 a month · 12 instalments · last on 1 Nov 2027" (emiSummary) */
+  plan?: string
+  /** instalments a back-dated plan adds the moment it's saved (emiAddedNow) */
+  addedNow: number
+  /** a fixed plan: how to change it, or that it has ended (emiPlanNote) */
+  note?: string
+  /** emiPlanBar */
+  bar?: { months: number; filled: number; segments: number | null }
+}
+
+/**
+ * Months as chips (3, 6, 12, 24, Other: Other reveals the typed number), then the plan spelled out
+ * and its bar: a segment a month, the ones added on saving in the accent. Shown in every look: it's
+ * what the person is agreeing to. Read-only once the plan is fixed.
+ */
+function EmiFields({ draft, dispatch, errors, emi }: { draft: Draft; dispatch: (a: Action) => void; errors: Errors; emi: EmiView }) {
+  const [otherOpen, setOtherOpen] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const pick = emiMonthsPick(draft.months, otherOpen)
+  const chips: Array<{ value: number | 'other'; label: string }> = [
+    ...EMI_MONTH_CHIPS.map((n) => ({ value: n, label: String(n) })),
+    { value: 'other', label: 'Other' },
+  ]
+  const choose = (v: number | 'other') => {
+    if (v === 'other') {
+      setOtherOpen(true)
+      // After the field appears.
+      requestAnimationFrame(() => input.current?.focus())
+      return
+    }
+    setOtherOpen(false)
+    dispatch({ type: 'months', months: String(v) })
+  }
+  return (
+    <div className="mt-4" data-testid="emi-fields">
+      <div id="emi-months-label" className="label">
+        Months
+      </div>
+      <div role="radiogroup" aria-labelledby="emi-months-label" className="grid grid-cols-5 gap-1.5">
+        {chips.map((c) => {
+          const on = pick === c.value
+          return (
+            <button
+              key={c.label}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={c.value === 'other' ? 'Other number of months' : `${c.label} months`}
+              disabled={emi.fixed && !on}
+              onClick={() => !emi.fixed && choose(c.value)}
+              className={`min-h-11 min-w-0 rounded-2xl px-1 text-sm font-semibold tabular-nums transition-colors disabled:opacity-40 ${on ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
+              data-testid={`emi-months-${c.value}`}
+            >
+              {c.label}
+            </button>
+          )
+        })}
+      </div>
+      {pick === 'other' && (
+        <input
+          ref={input}
+          id="emi-months"
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete="off"
+          enterKeyHint="done"
+          className="input mt-2 tabular-nums"
+          placeholder="2 to 60 months"
+          aria-label="Number of months"
+          readOnly={emi.fixed}
+          value={draft.months}
+          onChange={(e) => dispatch({ type: 'months', months: e.target.value.replace(/\D/g, '').slice(0, 2) })}
+          aria-invalid={errors.months ? true : undefined}
+          aria-describedby={errors.months ? 'emi-months-error' : undefined}
+          data-testid="emi-months-input"
+        />
+      )}
+      {errors.months && (
+        <p id="emi-months-error" role="alert" className="neg mt-1 text-sm">
+          {errors.months}
+        </p>
+      )}
+      {(emi.plan || emi.bar || emi.addedNow > 0 || emi.note) && (
+        <div className="mt-3 space-y-2" data-testid="emi-plan">
+          {emi.plan && <p className="text-sm font-semibold tabular-nums">{emi.plan}</p>}
+          {emi.bar && <PlanBar {...emi.bar} fixed={emi.fixed} />}
+          {emi.addedNow > 0 && <p className="text-muted text-xs">{emi.addedNow} instalments will be added now</p>}
+          {emi.note && <p className="text-muted text-xs">{emi.note}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One segment a month (a continuous bar past 24); the filled ones carry one accent gradient across the bar. */
+function PlanBar({ months, filled, segments, fixed }: { months: number; filled: number; segments: number | null; fixed: boolean }) {
+  const gradient = 'linear-gradient(to right, var(--color-fill), var(--color-fill-to))'
+  const label = fixed ? `${filled} of ${months} instalments added` : `${filled} of ${months} instalments added when you save`
+  return (
+    <div role="img" aria-label={label} className="flex h-2 gap-0.5" data-testid="emi-bar">
+      {segments === null ? (
+        <div className="relative h-full flex-1 overflow-hidden rounded-full bg-fill/15">
+          <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(filled / months) * 100}%`, backgroundImage: gradient }} />
+        </div>
+      ) : (
+        Array.from({ length: segments }, (_, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: the segments are the months, in order
+            key={i}
+            className={`h-full flex-1 rounded-full ${i < filled ? '' : 'bg-fill/15'}`}
+            style={
+              i < filled
+                ? {
+                    backgroundImage: gradient,
+                    backgroundSize: `${segments * 100}% 100%`,
+                    backgroundPosition: `${segments > 1 ? (i / (segments - 1)) * 100 : 0}% 0`,
+                  }
+                : undefined
+            }
+          />
+        ))
       )}
     </div>
   )

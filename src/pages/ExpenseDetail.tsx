@@ -21,9 +21,9 @@ import { useLongPress } from '@/hooks/useLongPress'
 import { IconSheet } from '@/components/IconSheet'
 import { IconFace } from '@/components/IconFace'
 import { useIconAi } from '@/hooks/useIconAi'
-import { formatMoney } from '@/lib/money'
+import { formatEmiMoney, formatMoney } from '@/lib/money'
 import { FREQ_LABEL } from '@/lib/recurrence'
-import { emiCard, emiLabel, planPayOff, scaleSplitInput } from '@/lib/emi'
+import { emiCanRestart, emiCard, emiLabel, planPayOff, scaleSplitInput } from '@/lib/emi'
 import { todayISO } from '@/lib/id'
 import { rateLabel } from '@/lib/fx'
 import { colorFor } from '@/lib/colors'
@@ -53,6 +53,9 @@ export default function ExpenseDetail() {
   const showAdded = useShows(2)
   // Pay off the rest now is busy from the tap until the write is sent, so its confirm can't open twice.
   const [payingOff, setPayingOff] = useState(false)
+  // The latest list, for a toast's Undo that runs after this render (Stop repeating).
+  const expensesRef = useRef(expenses)
+  expensesRef.current = expenses
   const e = expenses?.find((x) => x.id === expenseId)
   // An old link to an import summary pointed here with the group's id: open the group.
   const importLink = !!groupId && expenseId === groupId
@@ -91,7 +94,7 @@ export default function ExpenseDetail() {
           e,
           expenses,
           group.members,
-          (c) => formatMoney(c, cur),
+          (c) => formatEmiMoney(c, cur),
           (d) => formatDate(d),
           todayISO(),
         )
@@ -106,7 +109,7 @@ export default function ExpenseDetail() {
     setPayingOff(true)
     try {
       const ok = await confirm({
-        title: `Add the last ${formatMoney(p.payoff.amount, cur)} today and end this EMI?`,
+        title: `Add the last ${formatEmiMoney(p.payoff.amount, cur)} today and end this EMI?`,
         message: 'The instalments already added stay as they are.',
         confirmLabel: 'Pay off',
       })
@@ -121,14 +124,24 @@ export default function ExpenseDetail() {
   }
 
   // Nothing is lost (copies already added stay), so no confirm: an Undo puts the schedule back.
+  // Not for an EMI that has been paid off meanwhile (another phone): that ended it for good, and the
+  // rules refuse the schedule coming back (emiCanRestart). expensesRef is the list as it is when Undo is tapped.
   const stopRepeating = async () => {
     const before = e
     try {
       await repo.saveExpense({ ...e, recurrence: undefined, updatedAt: Date.now() })
+      if (!emiCanRestart(before, expensesRef.current ?? [])) {
+        toast('This expense no longer repeats', 'ok')
+        return
+      }
       toast('This expense no longer repeats', 'ok', {
         action: {
           label: 'Undo',
           run: () => {
+            if (!emiCanRestart(before, expensesRef.current ?? [])) {
+              toast('This EMI was paid off, so it can’t repeat again', 'err')
+              return
+            }
             repo
               .saveExpense({ ...before, updatedAt: Date.now() })
               .then(() => toast('Repeating again'))

@@ -22,21 +22,28 @@ const digitOpts = (currency: string) => {
 /**
  * Format minor units for display, in the app locale (src/lib/locale.ts) unless `opts.locale`
  * is given: en-IN groups in lakhs/crores (₹1,00,000.00), en-AU gives $1,000.00.
+ * `trimWhole` drops the decimals of a whole amount (₹5,000, but still ₹1,666.67): the EMI lines
+ * use it (owner's call, Dec 2026); every other amount keeps them.
  */
-export function formatMoney(minor: Cents, currency = 'INR', opts: { sign?: boolean; locale?: string } = {}): string {
+export function formatMoney(minor: Cents, currency = 'INR', opts: { sign?: boolean; locale?: string; trimWhole?: boolean } = {}): string {
   const locale = opts.locale ?? appLocale()
-  const key = `${locale}|${currency}|${opts.sign ? 1 : 0}`
+  const whole = !!opts.trimWhole && minor % factor(currency) === 0
+  const key = `${locale}|${currency}|${opts.sign ? 1 : 0}|${whole ? 1 : 0}`
   let fmt = fmtCache.get(key)
   if (!fmt) {
+    const digits = whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : digitOpts(currency)
     try {
-      fmt = new Intl.NumberFormat(locale, { style: 'currency', currency, signDisplay: opts.sign ? 'exceptZero' : 'auto', ...digitOpts(currency) })
+      fmt = new Intl.NumberFormat(locale, { style: 'currency', currency, signDisplay: opts.sign ? 'exceptZero' : 'auto', ...digits })
     } catch {
-      fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency, signDisplay: opts.sign ? 'exceptZero' : 'auto', ...digitOpts(currency) })
+      fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency, signDisplay: opts.sign ? 'exceptZero' : 'auto', ...digits })
     }
     fmtCache.set(key, fmt)
   }
   return fmt.format(minor / factor(currency))
 }
+
+/** An EMI line's amount: whole rupees without ".00", paise kept otherwise ("₹5,000", "₹1,666.67"). */
+export const formatEmiMoney = (minor: Cents, currency = 'INR'): string => formatMoney(minor, currency, { trimWhole: true })
 
 /** "₹" for INR, "$" for AUD in en-AU, "A$" for AUD in en-IN: the symbol in the app locale. */
 export function currencySymbol(currency = 'INR', locale = appLocale()): string {

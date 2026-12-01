@@ -1038,10 +1038,20 @@ service cloud.firestore {
                 && (resource.data.get('recurrence', null) != null || request.resource.data.get('recurrence', null) == null));
         }
 
+        // A paid-off EMI has ended for good: no write may put its template's schedule back (an edit
+        // that names its editor, the Undo after Stop, a schedule-only write), or catch-up would add
+        // instalments after the pay-off. Only looked up when `recurrence` comes back on an EMI template.
+        function noEmiRestart() {
+          let after = request.resource.data;
+          return !('emi' in after) || after.get('recurringFrom', null) is string
+            || after.get('recurrence', null) == null || resource.data.get('recurrence', null) != null
+            || !exists(/databases/$(database)/documents/groups/$(groupId)/expenses/$(expenseId + '_payoff'));
+        }
+
         allow create: if isGroupMember(groupId) && writesOpen() && groupLive(groupId) && validExpense() && noTrustFieldsOnCreate() && approvalFlagOk()
           && !('updatedBy' in request.resource.data);
         allow update: if isGroupMember(groupId) && writesOpen() && groupLive(groupId)
-          && ((validExpense() && approvalEditOk() && editorRecorded()) || isTrashChange() || isFlagOrApproval());
+          && ((validExpense() && approvalEditOk() && editorRecorded() && noEmiRestart()) || isTrashChange() || isFlagOrApproval());
         allow delete: if isGroupMember(groupId) && writesOpen() && canPurge();
 
         // Comment thread on an expense. Comments are immutable; only the author can

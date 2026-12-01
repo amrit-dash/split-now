@@ -388,6 +388,33 @@ describe('EMI', () => {
     await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-04-05'), copyOf(4, '2026-04-05')))
   })
 
+  it('a paid-off plan can never repeat again, by an edit or a schedule-only write', async () => {
+    const payoff = {
+      ...copyOf(4, '2026-03-20'),
+      id: 'e1_payoff',
+      amount: 45000,
+      paidBy: { alice: 45000 },
+      splits: { alice: 22500, p_bob: 22500 },
+      emi: { total: 60000, months: 12, n: 4, payoff: true },
+    }
+    // the template after the pay-off batch, last edited by alice (so a schedule-only write keeps her as its editor)
+    await seed({ ...noRecurrence, updatedBy: 'alice' })
+    await seed(payoff, 'e1_payoff')
+    const back = { recurrence: { freq: 'monthly', nextDate: '2026-04-05' } }
+    // an edit that names its editor (the Undo after Stop on old data)
+    await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { ...back, updatedBy: 'alice' }))
+    await assertFails(updateDoc(doc(db('bob'), 'groups/g1/expenses/e1'), { ...back, updatedBy: 'bob' }))
+    // the schedule-only write, by the last editor
+    await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), back))
+    // a whole-document edit with other changes too
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { ...tpl, ...back, description: 'Phone 17', updatedBy: 'alice' }))
+    // other edits of the ended plan still work
+    await assertSucceeds(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { notes: 'Closed early', updatedBy: 'alice' }))
+    // Undo after Stop without a pay-off is still allowed
+    await seed({ ...noRecurrence, id: 'e2', updatedBy: 'alice' }, 'e2')
+    await assertSucceeds(updateDoc(doc(db('alice'), 'groups/g1/expenses/e2'), { recurrence: { freq: 'monthly', nextDate: '2026-02-05' }, updatedBy: 'alice' }))
+  })
+
   describe('approval cannot be dodged with an EMI-shaped expense', () => {
     // 10,000,000 is far above the AUD threshold (10000)
     const huge = { amount: 10000000, paidBy: { alice: 10000000 }, splits: { alice: 5000000, p_bob: 5000000 } }
