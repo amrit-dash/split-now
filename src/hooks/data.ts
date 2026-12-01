@@ -6,13 +6,13 @@ import type { ActivityEntry, Capture, ChatMessage, Expense, ExpenseComment, Grou
 import type { PayLink } from '@/lib/paylinks'
 import { countable, netBalances, pairwiseDebts } from '@/lib/balances'
 import { simplifyDebts } from '@/lib/simplify'
-import { planCatchUp } from '@/lib/recurrence'
+import { catchUpOrder, planCatchUp } from '@/lib/recurrence'
 import { emiCatchUpBlocked } from '@/lib/emi'
 import { todayISO } from '@/lib/id'
 import { mergeFeeds } from '@/lib/activity'
 import { canPurge, countedSettlements, expiredTrash, isDisputed, isPending, liveItems, trashedItems, waitingSettlements } from '@/lib/trust'
 import { markCreated, rewatchWhileFresh, watchGroupSettled } from '@/lib/fresh'
-import { expenseMemberIds, isRemoved, orderMembers } from '@/lib/members'
+import { isRemoved, orderMembers } from '@/lib/members'
 import { openedGroupsWatch, openedWatch } from '@/lib/vault-open'
 import { isUnlocked, onVaultChange, vaultVersion } from '@/lib/vault-keys'
 import { useMe } from './auth'
@@ -116,7 +116,7 @@ const startGroup = (id: string) => {
     watch((g, m) => {
       cb(g, m)
       const stored = storedExpenses.get(id)
-      if (g?.members && stored) catchUpRecurring(stored, undefined, g.members)
+      if (g?.members && stored) catchUpRecurring(stored, undefined, g)
     })
 }
 /** The group's expenses; the one place recurring catch-up runs (once per snapshot, whoever is watching). */
@@ -130,7 +130,7 @@ const startExpenses = (id: string) => {
         cb(l, m)
         storedExpenses.set(id, l)
         // The group's members, when this device already has the group, for an EMI's approval check.
-        catchUpRecurring(l, undefined, peekShared<Group | null>(keys.group(id))?.members)
+        catchUpRecurring(l, undefined, peekShared<Group | null>(keys.group(id)))
       }),
     ),
   )
@@ -254,14 +254,15 @@ const attempted = new Set<string>()
  * An EMI plan waits while it is paid off, used up or waiting for its OK (emiCatchUpBlocked);
  * it isn't marked attempted then, so a later snapshot (the approval, the group arriving) retries.
  */
-export function catchUpRecurring(expenses: Expense[], today = todayISO(), members?: Group['members']) {
+export function catchUpRecurring(expenses: Expense[], today = todayISO(), group?: Group | null) {
+  const members = group?.members
   for (const e of expenses) {
     if (!e.recurrence || e.deletedAt) continue
     if (e.emi && emiCatchUpBlocked(e, expenses, members)) continue
     const key = `${e.groupId}/${e.id}@${e.recurrence.nextDate}|${e.recurrence.until ?? ''}`
     if (attempted.has(key)) continue
     // The group's member order, as the form uses it, so an EMI copy's odd paisa lands where an edit would put it.
-    const order = members ? orderMembers(members, expenseMemberIds(e)) : undefined
+    const order = catchUpOrder(group, e, !!group && isUnlocked(group.id))
     const plan = planCatchUp(e, today, undefined, { order, all: expenses })
     if (!plan) continue
     attempted.add(key)

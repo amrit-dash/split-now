@@ -6,6 +6,7 @@ import {
   EMI_ENDED,
   EMI_PAYOFF_MISMATCH,
   EMI_RESTORE_CHANGED,
+  EMI_RESTORE_OVER,
   EMI_RESTORE_PAID_OFF,
   emiApprovalLine,
   emiCanRestart,
@@ -25,6 +26,7 @@ import {
   planPayOff,
   scaleSplitInput,
 } from './emi'
+import { nthOccurrence } from './recurrence'
 
 const tpl: Expense = {
   id: 'e1',
@@ -372,7 +374,9 @@ describe('payOffFits', () => {
 })
 
 describe('emiRestoreRefusal', () => {
-  const trashed = (n: number, extra: Partial<Expense> = {}) => copy(n, { deletedAt: 5, deletedBy: 'u1', ...extra })
+  // Instalment n on its own date (the template's day, n - 1 months on), in the trash.
+  const trashed = (n: number, extra: Partial<Expense> = {}) =>
+    copy(n, { id: `e1_${nthOccurrence(tpl.date, 'monthly', n - 1)}`, date: nthOccurrence(tpl.date, 'monthly', n - 1), deletedAt: 5, deletedBy: 'u1', ...extra })
 
   it('lets an instalment of an unchanged, running plan come back', () => {
     expect(emiRestoreRefusal(trashed(2), [tpl, trashed(2)])).toBeNull()
@@ -394,10 +398,28 @@ describe('emiRestoreRefusal', () => {
     expect(emiRestoreRefusal(trashedPayoff, [tpl, payoff])).toBeNull()
   })
 
+  it('refuses an instalment of a plan whose start date moved (catch-up made its own instalment under another id)', () => {
+    // Every copy was trashed, which unlocked the plan, and the start moved a month on.
+    const moved = { ...tpl, date: '2027-02-05' }
+    const fresh2 = copy(2, { id: 'e1_2027-03-05', date: '2027-03-05' })
+    expect(emiRestoreRefusal(trashed(2), [moved, fresh2, trashed(2)])).toBe(EMI_RESTORE_CHANGED)
+    // On its own date for the plan as it stands, it can come back.
+    expect(emiRestoreRefusal(trashed(2), [tpl, trashed(2)])).toBeNull()
+  })
+
+  it('refuses a restore that would take the plan past its total', () => {
+    // Instalment 2 edited up to 52,000 leaves 3,000 of the 60,000; instalment 3 (5,000) won't fit back.
+    const up = copy(2, { id: 'e1_2027-02-05', date: '2027-02-05', amount: 5200000 })
+    expect(emiRestoreRefusal(trashed(3), [tpl, up, trashed(3)])).toBe(EMI_RESTORE_OVER)
+    // Exactly what's left fits.
+    const fits = { ...up, amount: 5000000 }
+    expect(emiRestoreRefusal(trashed(3), [tpl, fits, trashed(3)])).toBeNull()
+  })
+
   it('lets anything that isn’t an instalment come back, and an instalment whose plan isn’t here', () => {
     const trashedPlan: Expense = { ...tpl, deletedAt: 5 }
     expect(emiRestoreRefusal(trashedPlan, [tpl])).toBeNull()
-    expect(emiRestoreRefusal({ emi: undefined, recurringFrom: 'e1' }, [tpl])).toBeNull()
+    expect(emiRestoreRefusal({ ...copy(2), emi: undefined }, [tpl])).toBeNull()
     expect(emiRestoreRefusal(undefined, [tpl])).toBeNull()
     expect(emiRestoreRefusal(trashed(2), [])).toBeNull()
   })

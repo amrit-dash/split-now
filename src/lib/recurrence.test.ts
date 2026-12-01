@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense, Recurrence } from '@/types'
 import {
+  catchUpOrder,
   daysInMonth,
   dueOccurrences,
   emiCapToLeft,
@@ -340,6 +341,16 @@ describe('EMI catch-up', () => {
     const o = makeOccurrence(t, '2027-02-05')
     expect(o.splitInput).toEqual({ exact: { a: 200, b: 133 } })
     expect(sum(o.paidBy)).toBe(o.amount)
+  })
+
+  it('catch-up orders people by name, except in a private group locked on this phone (names scrambled there)', () => {
+    const members = { a: { name: 'Zoya', color: '#000' }, b: { name: 'Anil', color: '#111' } }
+    expect(catchUpOrder({ members }, emiTpl, false)).toEqual(['b', 'a'])
+    expect(catchUpOrder({ members, vault: true as const }, emiTpl, true)).toEqual(['b', 'a'])
+    // Locked: no order, so the odd paisa goes by member id, the same on every phone.
+    expect(catchUpOrder({ members, vault: true as const }, emiTpl, false)).toBeUndefined()
+    expect(makeOccurrence(emiTpl, '2027-02-05', 1, catchUpOrder({ members, vault: true as const }, emiTpl, false)).splits).toEqual({ a: 200, b: 133 })
+    expect(catchUpOrder(undefined, emiTpl, true)).toBeUndefined()
   })
 
   it('emiCapToLeft doesn’t count a copy another phone already added twice', () => {

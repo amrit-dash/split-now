@@ -1,4 +1,5 @@
-import type { Expense, MemberId, Recurrence, RecurrenceFreq, SplitInput } from '@/types'
+import type { Expense, Group, MemberId, Recurrence, RecurrenceFreq, SplitInput } from '@/types'
+import { expenseMemberIds, orderMembers } from './members'
 import { emiInstalment, emiProgress, scaleSplitInput, withoutPayers } from './emi'
 import { reallocate } from './fx'
 import { computeSplits, SplitError } from './splits'
@@ -209,6 +210,17 @@ function splitMembers(splits: Expense['splits'], input: SplitInput, order?: Memb
   const rank = new Map((order ?? []).map((id, i) => [id, i]))
   const at = (id: MemberId) => rank.get(id) ?? Number.MAX_SAFE_INTEGER
   return [...new Set(ids)].sort((a, b) => at(a) - at(b) || (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/**
+ * The member order catch-up gives an EMI copy's odd paisa by: the form's (people by name), so an
+ * unchanged edit moves nothing. Not in a private group that's locked on this phone: its names are
+ * scrambled there, so every phone would sort them differently; it falls back to member ids, the
+ * same everywhere. Nothing without the members.
+ */
+export function catchUpOrder(group: Pick<Group, 'members' | 'vault'> | null | undefined, template: Expense, unlocked: boolean): MemberId[] | undefined {
+  if (!group?.members || (group.vault && !unlocked)) return undefined
+  return orderMembers(group.members, expenseMemberIds(template))
 }
 
 export interface CatchUpOpts {

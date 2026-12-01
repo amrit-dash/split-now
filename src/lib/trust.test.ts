@@ -460,7 +460,7 @@ describe('EMI approval is judged on the total', () => {
   it('edit auto-approve (and its activity line) is judged on the plan’s total, never for a moved plan', () => {
     const autoG = { ...g50, editAutoApprove: 1000 }
     const prev = emiTpl({ date: '2026-10-01', requiresApproval: true, approvals: { ub: true } })
-    // The total moves by 12 (within the 1,000 allowed): auto-approved, though instalment 1 is unchanged.
+    // The total moves by 12, within the 1,000 allowed, but a new total moves the plan: never auto-approved.
     const small = emiTpl({ date: '2026-10-01', emi: { total: 120012, months: 12, n: 1 } })
     expect(editAutoApprovedFor(prev, small, autoG)).toBe(false) // a new total is a moved plan
     // Instalment 1 edited by a paisa with the same plan: the plan's total didn't change, so nothing was auto-approved.

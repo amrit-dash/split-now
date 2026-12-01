@@ -129,19 +129,27 @@ export function approveLabel(e: Pick<Expense, 'emi' | 'recurringFrom'>, share: C
 
 export const EMI_RESTORE_CHANGED = 'This instalment belongs to the plan before it was changed, so it can’t come back'
 export const EMI_RESTORE_PAID_OFF = 'This EMI was paid off after this instalment was deleted, so it can’t come back'
+export const EMI_RESTORE_OVER = 'Bringing this back would take the plan past its total'
 
 /**
  * Why a trashed EMI instalment can't be restored, or null when it can (anything else always can).
- * Not once its plan's total or months changed (it was worked out for the old plan, and would make
- * the plan add up wrong), and not once the plan was paid off (the pay-off already counted what this
- * instalment was, so the plan would add up to more than its total). A pay-off itself only needs
- * the plan unchanged. Without the template on this phone there is nothing to check against.
+ * Not once its plan changed: its total, months or start date (an instalment's date is fixed by
+ * the start, so a moved plan has its own instalment n under another id); it was worked out for the
+ * old plan. Not once the plan was paid off (the pay-off already counted what this instalment was).
+ * And never when it would take the plan past its total (say another instalment was edited up and
+ * the last one added since). A pay-off itself skips the date and paid-off checks. Without the
+ * template on this phone there is nothing to check against.
  */
-export function emiRestoreRefusal(item: Pick<Expense, 'emi' | 'recurringFrom'> | undefined, all: Pick<Expense, 'id' | 'emi'>[]): string | null {
+export function emiRestoreRefusal(item: Pick<Expense, 'id' | 'emi' | 'recurringFrom' | 'date' | 'amount'> | undefined, all: Expense[]): string | null {
   if (!item?.emi || !item.recurringFrom) return null
   const template = all.find((e) => e.id === item.recurringFrom)
-  if (template?.emi && (template.emi.total !== item.emi.total || template.emi.months !== item.emi.months)) return EMI_RESTORE_CHANGED
+  if (!template?.emi) return null
+  if (template.emi.total !== item.emi.total || template.emi.months !== item.emi.months) return EMI_RESTORE_CHANGED
+  if (!item.emi.payoff && item.date !== nthOccurrence(template.date, 'monthly', item.emi.n - 1)) return EMI_RESTORE_CHANGED
   if (!item.emi.payoff && all.some((e) => e.id === `${item.recurringFrom}_payoff`)) return EMI_RESTORE_PAID_OFF
+  // what's left without it (it's in the trash, so emiProgress doesn't count it)
+  const others = all.filter((e) => e.id !== item.id)
+  if (emiProgress(template, others).left - item.amount < 0) return EMI_RESTORE_OVER
   return null
 }
 

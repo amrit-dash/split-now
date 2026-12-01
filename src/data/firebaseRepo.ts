@@ -1245,14 +1245,13 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       const e = await cached<Expense>(r)
       // An EMI instalment from a plan that changed or was paid off since would make the plan add up wrong.
       if (e?.emi && e.recurringFrom) {
-        const plan = await Promise.all([
-          cached<Expense>(expenseRef(groupId, e.recurringFrom)),
-          cached<Expense>(expenseRef(groupId, `${e.recurringFrom}_payoff`)),
-        ])
-        const why = emiRestoreRefusal(
-          e,
-          plan.filter((x): x is Expense => !!x),
-        )
+        // The plan as this device has it: the template and every part of it (copies and pay-off).
+        const from = e.recurringFrom
+        const parts = await getDocsFromCache(query(collection(db, 'groups', groupId, 'expenses'), where('recurringFrom', '==', from)))
+          .then((s) => s.docs.map((d) => ({ ...(d.data() as Expense), id: d.id, groupId })))
+          .catch(() => [] as Expense[])
+        const template = await cached<Expense>(expenseRef(groupId, from))
+        const why = emiRestoreRefusal(e, template ? [template, ...parts] : parts)
         if (why) throw new Error(why)
       }
       const batch = writeBatch(db)
