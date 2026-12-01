@@ -267,6 +267,8 @@ export interface Expense {
   updatedBy?: string
   /** Present on a repeating "template" expense. See src/lib/recurrence.ts. */
   recurrence?: Recurrence
+  /** Set on an EMI instalment (the template and every copy). See src/lib/emi.ts. */
+  emi?: Emi
   /** Set on an occurrence generated from a template: the template's id. */
   recurringFrom?: string
   /**
@@ -386,6 +388,17 @@ export interface Debt {
 }
 
 export type RecurrenceFreq = 'weekly' | 'fortnightly' | 'monthly' | 'yearly'
+
+/** A total paid in equal monthly instalments: this expense is instalment `n` of `months`. */
+export interface Emi {
+  /** The whole amount being paid off, in minor units. */
+  total: Cents
+  months: number
+  /** Which instalment this expense is (1-based). */
+  n: number
+  /** Set on the single last instalment that pays off whatever is left early. */
+  payoff?: true
+}
 
 export interface Recurrence {
   freq: RecurrenceFreq
