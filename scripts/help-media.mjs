@@ -14,13 +14,15 @@
 // Same stability as scripts/readme-media.mjs: a fixed clock, a seeded Math.random, toasts hidden.
 import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
-const ROOT = new URL('..', import.meta.url).pathname
+// fileURLToPath, not .pathname: a checkout under a folder with spaces would read as %20.
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 // Every theme and accent the app offers, each accent with its default ink (the text colour on it),
 // read from src/lib/accent.ts so a new accent is shot without editing this file.
 const THEMES = ['light', 'dark']
@@ -197,6 +199,24 @@ const SHOTS = [
     },
   },
   {
+    id: 'emi',
+    go: async (page, url) => {
+      await page.goto(`${url}/add?group=g_flat`)
+      await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Phone')
+      await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('60000')
+      await byId(page, 'more-card').locator('button[aria-expanded]').first().click()
+      await page.locator('#expense-repeat').click()
+      await page.getByRole('option', { name: 'EMI' }).click()
+      await page.locator('#emi-months').fill('12')
+      await byId(page, 'emi-plan').waitFor()
+    },
+    marks: (page) => ({
+      1: byId(page, 'more-card').locator('button[aria-expanded]').first(),
+      2: page.locator('#expense-repeat'),
+      3: page.locator('#emi-months'),
+    }),
+  },
+  {
     id: 'settle-up-upi',
     go: async (page, url) => {
       await page.goto(`${url}/groups/g_gig/settle?from=me&to=p_meera`)
@@ -304,7 +324,9 @@ const MIN_CROP = 300
 
 async function main() {
   const server = arg('url') ? { url: arg('url'), stop: () => {} } : await startServer()
-  const browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM || '/opt/pw-browsers/chromium' })
+  // The cloud container's preinstalled Chromium when there is one, else Playwright's own (a Mac).
+  const preinstalled = process.env.E2E_CHROMIUM || (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined)
+  const browser = await chromium.launch({ executablePath: preinstalled })
   const data = (() => {
     try {
       return JSON.parse(readFileSync(DATA, 'utf8'))

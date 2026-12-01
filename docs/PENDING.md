@@ -5,6 +5,19 @@ remove an item when its release merges, and add anything left half-done.
 
 ## Next batch
 
+## Batch EMI (branch batch/emi)
+
+Built: the `emi` field and rules (with the `emi` flag), `src/lib/emi.ts` (instalments, progress, pay-off, card text), catch-up for EMI copies, the expense form (Repeat → EMI, Total, Months, the plan line), the EMI card on the expense with Pay off the rest now and Stop, the `EMI 3/12` chip on list rows, a demo phone on EMI in the flat, Help section `emi` with its scene, `e2e/emi.spec.ts`. What's new is written at release.
+
+Open follow-ups:
+
+- [ ] ".00" on whole rupees in the EMI summary (owner's call).
+- [ ] The split card shows each person's share of the total, not per month.
+- [ ] A locked plan's date control is live but ignored.
+- [ ] A stopped or finished plan shows the "pay off or stop" line.
+- [ ] Pay off can silently do nothing when the last instalment is due today.
+- [ ] No busy state on Pay off (a second tap can start another).
+
 ## Left from 9.2.0 – 9.5.0 (check by hand)
 
 - [ ] Scan → Statement with AI off: try real GPay / PhonePe / bank screenshots (the parser is tested on typed text only).

@@ -6,6 +6,8 @@ Release (`.github/workflows/release.yml`). Fixes are x.y.Z, new features x.Y.0, 
 
 ## Unreleased
 
+- EMI: pay for something in equal monthly instalments. In Add expense, open More, pick EMI under Repeat, and enter the Total (interest and fees included) and the Months; each instalment is added on the same day every month when anyone opens the app, a past start date adds the months already due, and Pay off the rest now ends it early with one last instalment. Before, an EMI meant a monthly repeat with an end date you worked out yourself, and a total that didn't divide evenly never added up.
+
 ## 9.9.0 — October 2026
 
 - Voice with AI on iPhone and iPad: AI records on its own, with no words shown live while you talk (as on Android). iOS gives the microphone to one listener at a time, and running both risked a silent recording and no words at all.

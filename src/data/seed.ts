@@ -1,7 +1,8 @@
 import type { ActivityEntry, ChatMessage, Expense, Group, OpenItem, Settlement } from '@/types'
 import { computeSplits } from '@/lib/splits'
 import { colorFor } from '@/lib/colors'
-import { firstNextDate } from '@/lib/recurrence'
+import { firstNextDate, nthOccurrence } from '@/lib/recurrence'
+import { emiInstalment, emiUntil } from '@/lib/emi'
 import { convertMinor } from '@/lib/fx'
 import { amountLabel } from '@/lib/activity'
 import { formatMoney } from '@/lib/money'
@@ -10,7 +11,7 @@ import type { AuthUser } from './repo'
 
 /**
  * Sample data so demo mode looks alive on first launch: a Goa trip, a Bengaluru flat and a
- * concert night (where the demo user owes, and has been nudged), in INR. Covers every split type, a recurring bill, trip dates with a pending capture, a foreign
+ * concert night (where the demo user owes, and has been nudged), in INR. Covers every split type, a recurring bill, a phone on EMI, trip dates with a pending capture, a foreign
  * currency expense (USD at a locked rate), a settlement and some activity history.
  * Amounts are paise (₹1 = 100).
  */
@@ -118,6 +119,16 @@ export function seedDemo(_state: unknown, user: AuthUser) {
     ...mk(goa, G, 8, 'Sunset cruise (Klook)', convertMinor(cruiseUsd, 'USD', 'INR', usdInr), 'entertainment', 'p_ananya', 13),
     original: { currency: 'USD', amount: cruiseUsd, rate: usdInr, rateDate: day(13), source: 'ecb' },
   }
+  // A phone on a 12-month EMI, started three months ago to the day: catch-up adds instalments 2 to 4
+  // when the flat opens, so the demo shows a plan part-way through ("EMI 4/12").
+  const phoneStart = nthOccurrence(day(0), 'monthly', -3)
+  const phoneDays = Math.round((Date.parse(day(0)) - Date.parse(phoneStart)) / 86400000)
+  const phone: Expense = {
+    ...mk(flat, F, 8, 'Phone', emiInstalment(6000000, 12, 1), 'shopping', 'me', phoneDays),
+    date: phoneStart,
+    emi: { total: 6000000, months: 12, n: 1 },
+    recurrence: { freq: 'monthly', nextDate: firstNextDate(phoneStart, 'monthly'), until: emiUntil(phoneStart, 12) },
+  }
   const expenses: Expense[] = [
     mk(goa, G, 1, 'Villa in Anjuna (3 nights)', 3600000, 'stay', 'me', 20),
     mk(goa, G, 2, 'Flights BLR → GOI', 2240000, 'travel', 'p_priya', 25, 'shares', { shares: { me: 1, p_priya: 1, p_rohan: 1, p_ananya: 1 } }),
@@ -134,6 +145,7 @@ export function seedDemo(_state: unknown, user: AuthUser) {
     mk(flat, F, 5, 'Rent — October', 5400000, 'rent', 'me', 7),
     mk(flat, F, 6, 'Maid & cook — October', 750000, 'other', 'p_kavya', 5),
     mk(flat, F, 7, 'Zepto order', 123400, 'groceries', 'p_arjun', 3),
+    phone,
     { ...mk(gig, C, 1, 'Coldplay tickets (2)', 900000, 'entertainment', 'p_meera', 3), createdBy: 'seed_meera' },
   ]
   const settlements: Settlement[] = [

@@ -768,6 +768,20 @@ Object.assign(SCENES, {
       { kind: 'button', label: 'Stop repeating', mark: 'stop' },
     ]),
   ],
+  emi: [
+    settings('Add expense', [
+      { kind: 'field', label: 'What was it for?', value: 'Phone', icon: '🛍️' },
+      { kind: 'row', label: 'More', value: 'Doesn’t repeat · No notes', mark: 'more' },
+      { kind: 'chips', mark: 'repeat', items: [{ label: 'Monthly' }, { label: 'Yearly' }, { label: 'EMI', on: true }] },
+      { kind: 'field', label: 'Total · Months', value: '₹60,000 · 12', mark: 'total-months' },
+      { kind: 'note', label: '₹5,000 a month · 12 instalments' },
+    ]),
+    settings('Phone', [
+      { kind: 'row', label: 'EMI · ₹5,000 a month', value: '4 of 12 added' },
+      { kind: 'note', label: '₹40,000 left · next on 1 Jan' },
+      { kind: 'button', label: 'Pay off the rest now', primary: true, mark: 'payoff' },
+    ]),
+  ],
   'comments-flags': [
     settings('Dinner at Bob’s Bar', [
       { kind: 'message', label: 'Rahul', value: 'Did this include the drinks?' },
