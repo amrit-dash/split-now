@@ -318,9 +318,9 @@ service cloud.firestore {
       function validFlags(f) {
         return f is map
           && f.keys().hasOnly(['aiImages', 'aiSms', 'liveTables', 'autoCapture', 'quickAdd', 'nudges', 'statementImport',
-              'payLinks', 'duplicates', 'merchantMemory', 'whoseTurn', 'budgetAlerts', 'aiQuickAdd', 'aiPayments', 'openItems', 'groupChat', 'chatAi', 'pushPrompt', 'moneyReceived', 'vaults', 'aiIcons', 'aiIconAuto', 'whatsNew', 'joinApproval', 'aiTranscribe', 'aiTranscribeShared', 'profileSync'])
+              'payLinks', 'duplicates', 'merchantMemory', 'whoseTurn', 'budgetAlerts', 'aiQuickAdd', 'aiPayments', 'openItems', 'groupChat', 'chatAi', 'pushPrompt', 'moneyReceived', 'vaults', 'aiIcons', 'aiIconAuto', 'whatsNew', 'joinApproval', 'aiTranscribe', 'aiTranscribeShared', 'profileSync', 'emi'])
           && f.get('joinApproval', true) is bool
-          && f.get('aiTranscribe', true) is bool && f.get('aiTranscribeShared', true) is bool && f.get('profileSync', true) is bool
+          && f.get('aiTranscribe', true) is bool && f.get('aiTranscribeShared', true) is bool && f.get('profileSync', true) is bool && f.get('emi', true) is bool
           && f.get('openItems', true) is bool && f.get('groupChat', true) is bool && f.get('chatAi', true) is bool && f.get('aiIcons', true) is bool && f.get('aiIconAuto', true) is bool && f.get('whatsNew', true) is bool
           && f.get('pushPrompt', true) is bool && f.get('moneyReceived', true) is bool && f.get('vaults', true) is bool
           && f.get('aiQuickAdd', true) is bool && f.get('aiPayments', true) is bool
@@ -778,6 +778,45 @@ service cloud.firestore {
             && get(tpl).data.createdBy == d.createdBy;
         }
 
+        // EMI (src/lib/emi.ts): a total paid in `months` equal instalments; `n` is which one this
+        // is (the template is 1; the pay-off may be months + 1 when every instalment is in).
+        function validEmi(d) {
+          return !('emi' in d) || (
+            d.emi is map
+            && d.emi.keys().hasAll(['total', 'months', 'n'])
+            && d.emi.keys().hasOnly(['total', 'months', 'n', 'payoff'])
+            && d.emi.total is int && d.emi.total > 0
+            && d.emi.months is int && d.emi.months >= 2 && d.emi.months <= 60
+            && d.emi.n is int && d.emi.n >= 1 && d.emi.n <= d.emi.months + 1
+            // the pay-off ("Pay off the rest now") is one per plan: its id is <templateId>_payoff
+            && (!('payoff' in d.emi) || (d.emi.payoff == true
+                && d.get('recurringFrom', null) is string && expenseId == d.recurringFrom + '_payoff')));
+        }
+        function isPayoff(d) {
+          return 'emi' in d && d.emi.get('payoff', false) == true;
+        }
+        // A new copy of a repeating expense (anyone's catch-up, the template's author included).
+        // A phone with old data still sees a stopped or paid-off template as repeating, so the
+        // template must still repeat now, an instalment can't go past the plan's last one, and a
+        // plan still waiting for its OK gets no instalments (the app waits for every OK; this is
+        // the floor). The pay-off is an ordinary create by whoever taps it: its plan must exist,
+        // and the same batch clears the template's schedule (get() reads the state before it).
+        function newCopyOk(d) {
+          let tpl = get(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data;
+          return isPayoff(d)
+            || (tpl.get('recurrence', null) != null
+                && (!('emi' in d) || (d.emi.n <= d.emi.months
+                    && (tpl.get('requiresApproval', false) != true || tpl.get('approvals', {}).size() > 0))));
+        }
+        function copyRulesOk(d) {
+          return request.method != 'create' || !(d.get('recurringFrom', null) is string) || newCopyOk(d);
+        }
+        // What an approval threshold is judged on: an EMI plan (the template) by its total, since
+        // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount).
+        function approvalAmountOf(d) {
+          return 'emi' in d && !('recurringFrom' in d) ? d.emi.total : d.amount;
+        }
+
         // Optional foreign-currency original (amount in its own minor units, locked FX rate).
         // amount/paidBy/splits stay in the group currency, so nothing else depends on it.
         function validOriginal(d) {
@@ -817,6 +856,8 @@ service cloud.firestore {
         function validExpense() {
           let d = request.resource.data;
           return (validAuthor() || isOccurrence())
+            && validEmi(d)
+            && copyRulesOk(d)
             && validOriginal(d)
             && validReceipt(d)
             && validPhotos(d)
@@ -847,11 +888,13 @@ service cloud.firestore {
             && (request.method == 'create' || d.get('kind', null) == resource.data.get('kind', null));
         }
         // With group.requireApproval, an expense above its threshold (approvalThresholdOf) must
-        // carry requiresApproval when created or when its amount changes.
+        // carry requiresApproval when created or when its amount changes; an EMI plan is judged on
+        // its total. A new EMI instalment or pay-off inherits the plan's OK instead of asking again.
         function approvalFlagOk() {
           let d = request.resource.data;
-          return !(approvalNeeded(groupDoc(groupId).data, d.amount)
-                   && (request.method == 'create' || d.amount != resource.data.amount))
+          return (request.method == 'create' && 'emi' in d && 'recurringFrom' in d)
+            || !(approvalNeeded(groupDoc(groupId).data, approvalAmountOf(d))
+                 && (request.method == 'create' || approvalAmountOf(d) != approvalAmountOf(resource.data)))
             || d.get('requiresApproval', false) == true;
         }
         // A normal edit can't touch anyone's flag or the trash fields, and may only remove
@@ -867,7 +910,7 @@ service cloud.firestore {
             && approvals.changedKeys().size() == 0
             && approvals.addedKeys().size() == 0
             && (before.get('requiresApproval', false) != true || after.get('requiresApproval', false) == true
-                || !approvalNeeded(groupDoc(groupId).data, after.amount));
+                || !approvalNeeded(groupDoc(groupId).data, approvalAmountOf(after)));
         }
         // An amount change that still needs approval asks everyone again: approvals are reset to
         // at most the editor's own. Except when the group has edit auto-approve and the expense
@@ -876,15 +919,15 @@ service cloud.firestore {
         function withinEditAutoApprove(g, before, after) {
           return 'editAutoApprove' in g
             && before.get('requiresApproval', false) == true
-            && after.amount - before.amount <= g.editAutoApprove
-            && before.amount - after.amount <= g.editAutoApprove;
+            && approvalAmountOf(after) - approvalAmountOf(before) <= g.editAutoApprove
+            && approvalAmountOf(before) - approvalAmountOf(after) <= g.editAutoApprove;
         }
         function approvalsResetOk() {
           let g = groupDoc(groupId).data;
           let before = resource.data;
           let after = request.resource.data;
-          return after.amount == before.amount
-            || !approvalNeeded(g, after.amount)
+          return (after.amount == before.amount && approvalAmountOf(after) == approvalAmountOf(before))
+            || !approvalNeeded(g, approvalAmountOf(after))
             || withinEditAutoApprove(g, before, after)
             || after.get('approvals', {}).keys().hasOnly([uid()]);
         }
@@ -922,8 +965,10 @@ service cloud.firestore {
           return request.resource.data.get('updatedBy', '') == uid()
             // Except a repeating expense's schedule moving on: any member's app advances
             // recurrence.nextDate when it adds the next copies. Nobody edited anything, and no
-            // money changes, so it leaves the editor as it was.
-            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recurrence']);
+            // money changes, so it leaves the editor as it was. It can't start a stopped or
+            // paid-off schedule again (a phone with old data would otherwise write it back).
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recurrence'])
+                && (resource.data.get('recurrence', null) != null || request.resource.data.get('recurrence', null) == null));
         }
 
         allow create: if isGroupMember(groupId) && writesOpen() && groupLive(groupId) && validExpense() && noTrustFieldsOnCreate() && approvalFlagOk()

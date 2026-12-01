@@ -395,7 +395,8 @@ groups/{groupId}/expenses/{expenseId}
   updatedBy? (uid)                                                            ← who last edited it (6.1.0): absent on create; every edit must name its own editor (rules `editorRecorded`), except a schedule-only `recurrence` advance; approve / flag / trash never touch it; a member merge names whoever carried it out
   original?: { currency, amount, rate, rateDate, source: ecb|manual }   ← foreign-currency entry (§4.1a)
   recurrence?: { freq: weekly|fortnightly|monthly|yearly, nextDate, until? }   ← on a template
-  recurringFrom?: templateId                                                  ← on a generated copy
+  recurringFrom?: templateId                                                  ← on a generated copy; a copy can be created only while its template still has `recurrence` (rules `newCopyOk`), and a schedule-only write can't add `recurrence` back to a template without one
+  emi?: { total (int > 0), months (2–60), n (1–months + 1), payoff?: true }    ← EMI (src/lib/emi.ts): the template is instalment 1, copies n = 2…months (a copy past `months` is refused); approval is judged on `emi.total` for the template (rules `approvalAmountOf`), and a plan waiting for its OK gets no copies (rules floor: at least one approval); new instalments and the pay-off never carry requiresApproval. The pay-off ("Pay off the rest now", `emi.payoff`) is an ordinary create by whoever taps it, id `<templateId>_payoff`, written in the same batch that clears the template's `recurrence`
   importedFrom?: 'splitwise' | 'csv'                                          ← set by the import (also on settlements)
   deletedAt?, deletedBy? (uid)                                                ← in "Recently deleted"
   dispute?: { [uid]: { byUid, memberId, reason (≤ 500), at } }                ← open flags
@@ -472,7 +473,8 @@ config/app                                    ← admin-written, readable by eve
   maintenance, maintenanceMessage? (≤ 300), minVersion (x.y.z), announcement?: { text (≤ 300), level: info|warn, until? } | null,
   flags: { aiImages, aiSms, aiQuickAdd, aiPayments, liveTables, autoCapture, quickAdd, nudges, statementImport, payLinks, duplicates, merchantMemory, whoseTurn, budgetAlerts, openItems, groupChat, chatAi, pushPrompt, moneyReceived, vaults, aiIcons, aiIconAuto, whatsNew, joinApproval,
            aiTranscribe (transcription with AI for everyone), aiTranscribeShared (everyone may use Split Now's transcription key),
-           profileSync (the server copies a profile into the person's groups: onProfileShared, onGroupJoined) },
+           profileSync (the server copies a profile into the person's groups: onProfileShared, onGroupJoined),
+           emi (the EMI choice in Repeat; EMIs already running carry on) },
   signups: open|invite, updatedAt, updatedBy   (no `version`: the version people see is the build's own, package.json)
 config/limits                                 ← admin read/write; functions read (60 s cache); ranges in shared/limits.ts
   capturePerHour (60), capturePerDay (300), aiOwnPerHour (120), aiOwnPerDay (600), nudgePerDay (1),

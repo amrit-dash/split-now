@@ -201,6 +201,7 @@ describe('recurring catch-up', () => {
       paidBy: { alice: 1000 },
       splits: { alice: 500, p_bob: 500 },
       createdBy: 'alice',
+      recurrence: { freq: 'monthly', nextDate: '2026-02-28' },
     }
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'groups/g1/expenses/e1'), tpl))
     // occurrences keep the template's author even when another member's client writes them
@@ -231,6 +232,160 @@ describe('recurring catch-up', () => {
     batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-31' } })
     await assertSucceeds(batch.commit())
     await assertSucceeds(updateDoc(doc(fs, 'groups/g1/expenses/e1'), { recurrence: deleteField() }))
+  })
+})
+
+describe('EMI', () => {
+  // ₹600 over 12 months in an AUD group (threshold 10000): instalments of 5000 sit below it, the total above.
+  const tpl = {
+    id: 'e1',
+    groupId: 'g1',
+    description: 'Phone',
+    amount: 5000,
+    date: '2026-01-05',
+    paidBy: { alice: 5000 },
+    splits: { alice: 2500, p_bob: 2500 },
+    createdBy: 'alice',
+    recurrence: { freq: 'monthly', nextDate: '2026-02-05' },
+    emi: { total: 60000, months: 12, n: 1 },
+  }
+  const { recurrence: _r, ...noRecurrence } = tpl
+  const copyOf = (n: number, date: string, extra: Record<string, unknown> = {}) => ({
+    ...noRecurrence,
+    id: `e1_${date}`,
+    date,
+    recurringFrom: 'e1',
+    emi: { total: 60000, months: 12, n },
+    ...extra,
+  })
+  const seed = (data: Record<string, unknown>, id = 'e1') =>
+    env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `groups/g1/expenses/${id}`), data))
+  const withGroup = (extra: Record<string, unknown>) =>
+    env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'groups/g1'), { ...group, memberUids: ['alice', 'bob'], ...extra }))
+  beforeEach(() => withGroup({}))
+
+  it('a template with a valid plan is accepted; a bad plan is refused', async () => {
+    const fs = db('alice')
+    await assertSucceeds(setDoc(doc(fs, 'groups/g1/expenses/e1'), tpl))
+    const bad = [
+      { total: 60000, months: 61, n: 1 },
+      { total: 60000, months: 1, n: 1 },
+      { total: 60000, months: 12, n: 0 },
+      { total: 60000, months: 12, n: 14 },
+      { total: 0, months: 12, n: 1 },
+      { total: 600.5, months: 12, n: 1 },
+      { total: 60000, months: 12, n: 1, payoff: false },
+      { total: 60000, months: 12, n: 1, extra: 1 },
+      { total: 60000, months: 12 },
+    ]
+    for (const [i, emi] of bad.entries()) await assertFails(setDoc(doc(fs, `groups/g1/expenses/bad${i}`), { ...tpl, id: `bad${i}`, emi }))
+    await assertFails(setDoc(doc(fs, 'groups/g1/expenses/bad_str'), { ...tpl, id: 'bad_str', emi: 'monthly' }))
+  })
+
+  it('catch-up copies are accepted while the template repeats', async () => {
+    await seed(tpl)
+    await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05')))
+    await assertSucceeds(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-03-05'), copyOf(3, '2026-03-05')))
+  })
+
+  it('a copy is refused once the template has stopped repeating, whoever writes it', async () => {
+    await seed(noRecurrence)
+    await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05')))
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05')))
+  })
+
+  it('a copy past the last instalment is refused', async () => {
+    await seed(tpl)
+    await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2027-01-05'), copyOf(13, '2027-01-05')))
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2027-01-05'), copyOf(13, '2027-01-05')))
+  })
+
+  it('the last copy and the template ending its schedule commit in one batch', async () => {
+    await seed({ ...tpl, recurrence: { freq: 'monthly', nextDate: '2026-12-05' } })
+    const fs = db('bob')
+    const batch = writeBatch(fs)
+    batch.set(doc(fs, 'groups/g1/expenses/e1_2026-12-05'), copyOf(12, '2026-12-05'))
+    batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: deleteField() })
+    await assertSucceeds(batch.commit())
+  })
+
+  it('a schedule-only write cannot add recurrence back to a template that has none', async () => {
+    await seed(noRecurrence)
+    await assertFails(updateDoc(doc(db('bob'), 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' } }))
+    // …while advancing one that repeats still works, and an edit that names its editor may start it again
+    await seed(tpl, 'e2')
+    await assertSucceeds(updateDoc(doc(db('bob'), 'groups/g1/expenses/e2'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' } }))
+    await assertSucceeds(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' }, updatedBy: 'alice' }))
+  })
+
+  it('the same holds for an ordinary repeat that was stopped', async () => {
+    const { emi: _e, ...plain } = noRecurrence
+    await seed(plain)
+    await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), { ...plain, id: 'e1_2026-02-05', date: '2026-02-05', recurringFrom: 'e1' }))
+    await assertFails(updateDoc(doc(db('bob'), 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' } }))
+  })
+
+  it('with approval on, the plan is judged on its total', async () => {
+    await withGroup({ requireApproval: true })
+    const fs = db('alice')
+    await assertFails(setDoc(doc(fs, 'groups/g1/expenses/e1'), tpl))
+    await assertSucceeds(setDoc(doc(fs, 'groups/g1/expenses/e1'), { ...tpl, requiresApproval: true }))
+    // the same instalment without a plan is below the threshold
+    const { emi: _e, ...plain } = tpl
+    await assertSucceeds(setDoc(doc(fs, 'groups/g1/expenses/e2'), { ...plain, id: 'e2' }))
+  })
+
+  it('an edit can neither raise the total past the threshold nor drop the mark without approval', async () => {
+    await withGroup({ requireApproval: true })
+    await seed({ ...tpl, emi: { total: 9000, months: 12, n: 1 }, amount: 750, paidBy: { alice: 750 }, splits: { alice: 375, p_bob: 375 } })
+    await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { emi: { total: 60000, months: 12, n: 1 }, updatedBy: 'alice' }))
+    await assertSucceeds(
+      updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { emi: { total: 60000, months: 12, n: 1 }, requiresApproval: true, updatedBy: 'alice' }),
+    )
+    await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { requiresApproval: deleteField(), updatedBy: 'alice' }))
+  })
+
+  it('no copy is added while the plan waits for its OK; once approved, copies need no OK of their own', async () => {
+    await withGroup({ requireApproval: true })
+    // 20000 an instalment: above the threshold on its own
+    const big = { ...tpl, amount: 20000, paidBy: { alice: 20000 }, splits: { alice: 10000, p_bob: 10000 }, emi: { total: 240000, months: 12, n: 1 } }
+    const copy = {
+      ...copyOf(2, '2026-02-05'),
+      amount: 20000,
+      paidBy: { alice: 20000 },
+      splits: { alice: 10000, p_bob: 10000 },
+      emi: { total: 240000, months: 12, n: 2 },
+    }
+    await seed({ ...big, requiresApproval: true })
+    await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copy))
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05'), copy))
+    await seed({ ...big, requiresApproval: true, approvals: { bob: true } })
+    await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copy))
+  })
+
+  it('anyone can pay off the rest, with the template’s schedule cleared in the same batch', async () => {
+    await withGroup({ requireApproval: true })
+    await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+    const payoff = {
+      ...copyOf(4, '2026-03-20'),
+      id: 'e1_payoff',
+      amount: 45000,
+      paidBy: { alice: 45000 },
+      splits: { alice: 22500, p_bob: 22500 },
+      createdBy: 'bob',
+      emi: { total: 60000, months: 12, n: 4, payoff: true },
+    }
+    const fs = db('bob')
+    // the id is fixed, and a pay-off must point at its plan
+    await assertFails(setDoc(doc(fs, 'groups/g1/expenses/e1_paid'), { ...payoff, id: 'e1_paid' }))
+    const { recurringFrom: _f, ...orphan } = payoff
+    await assertFails(setDoc(doc(fs, 'groups/g1/expenses/x_payoff'), { ...orphan, id: 'x_payoff' }))
+    const batch = writeBatch(fs)
+    batch.set(doc(fs, 'groups/g1/expenses/e1_payoff'), payoff)
+    batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: deleteField(), updatedBy: 'bob' })
+    await assertSucceeds(batch.commit())
+    // and a phone with old data can't add the next instalment afterwards
+    await assertFails(setDoc(doc(db('alice'), 'groups/g1/expenses/e1_2026-04-05'), copyOf(4, '2026-04-05')))
   })
 })
 
