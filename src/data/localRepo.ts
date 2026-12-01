@@ -809,7 +809,7 @@ export function createLocalRepo(): Repo {
         const item = openItems()[opts.claim]
         const claimedBy = item?.expenseId ? state.expenses[item.expenseId] : undefined
         if (!item || (item.status === 'claimed' && claimedBy && !claimedBy.deletedAt))
-          return refuse(`Saving “${e.description}”`, 'Someone has already claimed this')
+          return refuse(`Saving “${opts.description ?? e.description}”`, 'Someone has already claimed this')
         const now = Date.now()
         openItems()[opts.claim] = { ...item, status: 'claimed', expenseId: e.id, claimedBy: actor(), claimedAt: now, updatedAt: now }
       }

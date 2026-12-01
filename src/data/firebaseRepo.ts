@@ -1227,7 +1227,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
         e.groupId,
         expenseSaveActivity(prev, next, await actCtx(e.groupId, next, group), { autoApprovedWithin: autoApproved ? group?.editAutoApprove : undefined }),
       )
-      fire(batch, `Saving “${e.description}”`)
+      fire(batch, `Saving “${opts?.description ?? e.description}”`)
     },
     async deleteExpense(groupId, id) {
       const r = expenseRef(groupId, id)
@@ -1295,7 +1295,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       }
       for (const f of files) deleteFileLater(f)
     },
-    async flagExpense(group, e, reason) {
+    async flagExpense(group, e, reason, opts) {
       const memberId = Object.entries(group.members).find(([, m]) => m.uid === me())?.[0]
       if (!memberId) throw new Error('You are not a member of this group')
       const text = reason.trim().slice(0, 500) || 'Something looks wrong'
@@ -1303,7 +1303,7 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       // Only our own key in the map changes (rules: diff().affectedKeys() == [uid]).
       batch.update(expenseRef(group.id, e.id), new FieldPath('dispute', me()), { byUid: me(), memberId, reason: text, at: Date.now() })
       log(batch, group.id, disputeActivity('disputed', e, await actCtx(group.id, e, group), text))
-      fire(batch, `Flagging “${e.description}”`)
+      fire(batch, `Flagging “${opts?.description ?? e.description}”`)
     },
     async resolveFlag(group, e) {
       const batch = writeBatch(db)
@@ -1311,11 +1311,11 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
       log(batch, group.id, disputeActivity('resolved', e, await actCtx(group.id, e, group)))
       fire(batch, 'Resolving flag')
     },
-    async approveExpense(group, e) {
+    async approveExpense(group, e, opts) {
       const batch = writeBatch(db)
       batch.update(expenseRef(group.id, e.id), new FieldPath('approvals', me()), true)
       log(batch, group.id, disputeActivity('approved', e, await actCtx(group.id, e, group)))
-      fire(batch, `Approving “${e.description}”`)
+      fire(batch, `Approving “${opts?.description ?? e.description}”`)
     },
     attachReceipt(groupId, expenseId, file, opts) {
       if (!online()) return false

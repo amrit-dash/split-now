@@ -156,7 +156,8 @@ export function withVault(inner: Repo): Repo {
     decideMerge: (group: Group, requestId: string, approve: boolean) => inner.decideMerge(raw(group), requestId, approve),
     saveExpense: async (e: Expense, opts?: Parameters<Repo['saveExpense']>[1]) => {
       const k = keyFor(e.groupId)
-      return inner.saveExpense(k ? await sealExpense(k, e) : e, opts)
+      // An error names it by the words as typed, never by the token they're sealed into.
+      return inner.saveExpense(k ? await sealExpense(k, e) : e, k ? { ...opts, description: opts?.description ?? (await plainDescription(e)) } : opts)
     },
     saveRecurringOccurrences: async (template: Expense, occurrences: Expense[], opts?: { description?: string }) => {
       // Catch-up copies the stored template (its tokens as they are); sealing keeps tokens unchanged.
@@ -175,19 +176,23 @@ export function withVault(inner: Repo): Repo {
       const seal = (e: Expense) => sealExpense(k, e)
       return inner.payOffEmi(await seal(template), await Promise.all(occurrences.map(seal)), await seal(payoff), { description })
     },
-    flagExpense: async (group: Group, expense: Expense, reason: string) => {
+    flagExpense: async (group: Group, expense: Expense, reason: string, opts?: { description?: string }) => {
       const k = keyFor(group.id)
       return k
-        ? inner.flagExpense(raw(group), await sealExpense(k, expense), (await sealReason(k, reason)) ?? reason)
-        : inner.flagExpense(group, expense, reason)
+        ? inner.flagExpense(raw(group), await sealExpense(k, expense), (await sealReason(k, reason)) ?? reason, {
+            description: opts?.description ?? (await plainDescription(expense)),
+          })
+        : inner.flagExpense(group, expense, reason, opts)
     },
     resolveFlag: async (group: Group, expense: Expense) => {
       const k = keyFor(group.id)
       return inner.resolveFlag(raw(group), k ? await sealExpense(k, expense) : expense)
     },
-    approveExpense: async (group: Group, expense: Expense) => {
+    approveExpense: async (group: Group, expense: Expense, opts?: { description?: string }) => {
       const k = keyFor(group.id)
-      return inner.approveExpense(raw(group), k ? await sealExpense(k, expense) : expense)
+      return k
+        ? inner.approveExpense(raw(group), await sealExpense(k, expense), { description: opts?.description ?? (await plainDescription(expense)) })
+        : inner.approveExpense(group, expense, opts)
     },
     saveSettlement: async (s: Settlement, opts?: Parameters<Repo['saveSettlement']>[1]) => {
       const k = keyFor(s.groupId)
