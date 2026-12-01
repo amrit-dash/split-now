@@ -24,6 +24,10 @@ Open follow-ups:
 - [ ] `firebaseRepo.payOffEmi` doesn't unarchive the group for the people in the pay-off, as `localRepo` does (`unarchiveFor`).
 - [ ] `scripts/readme-media.mjs` fails on a path with a space.
 - [ ] The e2e "EMI 1/12" assertion may race the list.
+- [ ] Rules: after a pay-off, a member can put `recurrence` back on the template without a new OK and add the remaining dated instalments (capped by the paid-off remainder). Refuse it when `<tpl>_payoff` exists; mind the expression limit.
+- [ ] `src/data/repo.ts` `payOffEmi` comment still says a mismatch refusal arrives through onError; both repos now throw before writing.
+- [ ] Inbox approval row title truncates the instalment at 360 px, and TrustPanel's Approve button names the monthly share without "a month".
+- [ ] Equal split that's uneven by a paisa falls back to the list form on the split card ("A month: Arjun ₹1,666.6…"); "₹1,666.67 each a month" reads better.
 
 ## Left from 9.2.0 – 9.5.0 (check by hand)
 
