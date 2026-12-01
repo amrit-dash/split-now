@@ -214,3 +214,62 @@ describe('occurrences', () => {
     expect(planCatchUp({ ...template, recurrence: undefined }, '2026-12-01')).toBeNull()
   })
 })
+
+describe('EMI catch-up', () => {
+  const emiTpl: Expense = {
+    id: 'e_phone',
+    groupId: 'g1',
+    description: 'iPhone 17',
+    amount: 334,
+    category: 'shopping',
+    date: '2027-01-05',
+    paidBy: { a: 334 },
+    splits: { a: 167, b: 167 },
+    splitType: 'exact',
+    // The template's split input is in total units (the form edits the plan).
+    splitInput: { exact: { a: 600, b: 400 } },
+    createdBy: 'u1',
+    createdAt: 1,
+    updatedAt: 1,
+    recurrence: { freq: 'monthly', nextDate: '2027-02-05', until: '2027-03-05' },
+    emi: { total: 1000, months: 3, n: 1 },
+  }
+  const sum = (r: Record<string, number>) => Object.values(r).reduce((s, v) => s + v, 0)
+
+  it('adds the remaining instalments with their own amounts and ends the plan', () => {
+    const plan = planCatchUp(emiTpl, '2027-06-01', 5)!
+    expect(plan.occurrences.map((o) => o.emi?.n)).toEqual([2, 3])
+    expect(plan.occurrences.map((o) => o.amount)).toEqual([333, 333])
+    for (const o of plan.occurrences) {
+      expect(sum(o.splits)).toBe(o.amount)
+      expect(sum(o.paidBy)).toBe(o.amount)
+      expect(sum(o.splitInput.exact!)).toBe(o.amount)
+      expect(o.emi).toEqual({ total: 1000, months: 3, n: o.emi!.n })
+    }
+    expect(plan.template.recurrence).toBeUndefined()
+    expect(334 + sum(Object.fromEntries(plan.occurrences.map((o) => [o.id, o.amount])))).toBe(1000)
+  })
+
+  it('numbers a copy by its date, not by how many copies exist', () => {
+    expect(makeOccurrence(emiTpl, '2027-03-05').emi?.n).toBe(3)
+  })
+
+  it('a plan back-dated 14 months with 12 instalments adds exactly 11', () => {
+    const t: Expense = {
+      ...emiTpl,
+      amount: 100001,
+      date: '2025-10-05',
+      paidBy: { a: 100001 },
+      splits: { a: 50001, b: 50000 },
+      splitType: 'equal',
+      splitInput: { selected: ['a', 'b'] },
+      recurrence: { freq: 'monthly', nextDate: '2025-11-05', until: '2026-09-05' },
+      emi: { total: 1200005, months: 12, n: 1 },
+    }
+    const plan = planCatchUp(t, '2026-12-05')!
+    expect(plan.occurrences).toHaveLength(11)
+    expect(plan.occurrences.map((o) => o.emi?.n)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(t.amount + plan.occurrences.reduce((s, o) => s + o.amount, 0)).toBe(1200005)
+    expect(plan.template.recurrence).toBeUndefined()
+  })
+})

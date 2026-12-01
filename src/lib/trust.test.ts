@@ -374,3 +374,41 @@ describe('trashEntry', () => {
     expect(trashEntry({ expenses: [1, 2], settlements: [3] })).toEqual({ kind: 'items', count: 3 })
   })
 })
+
+describe('EMI approval is judged on the total', () => {
+  const g50 = { ...group, approvalThreshold: 50000 }
+  const emiTpl = (over: Partial<Expense> = {}) =>
+    exp({
+      amount: 10000,
+      paidBy: { a: 10000 },
+      splits: { a: 5000, b: 5000 },
+      recurrence: { freq: 'monthly', nextDate: '2026-11-01' },
+      emi: { total: 120000, months: 12, n: 1 },
+      ...over,
+    })
+  it('a template whose instalment is small but total is above the threshold needs an OK', () => {
+    expect(prepareExpenseSave(undefined, emiTpl(), g50, 'ua').requiresApproval).toBe(true)
+    // An ordinary expense of the same amount does not.
+    expect(prepareExpenseSave(undefined, emiTpl({ emi: undefined }), g50, 'ua').requiresApproval).toBeUndefined()
+  })
+  it('an instalment copy never needs its own OK', () => {
+    const copy = { ...emiTpl({ amount: 60000, paidBy: { a: 60000 }, splits: { a: 30000, b: 30000 } }), recurringFrom: 'e', recurrence: undefined }
+    expect(prepareOccurrence({ ...copy, emi: { total: 120000, months: 12, n: 2 } }, g50).requiresApproval).toBeUndefined()
+  })
+  it('changing the total or the months resets approvals, as any money edit', () => {
+    const prev = emiTpl({ requiresApproval: true, approvals: { ub: true } })
+    const months = prepareExpenseSave(prev, emiTpl({ emi: { total: 120000, months: 6, n: 1 } }), g50, 'ua')
+    expect(months.requiresApproval).toBe(true)
+    expect(months.approvals).toBeUndefined()
+    const total = prepareExpenseSave(prev, emiTpl({ emi: { total: 120001, months: 12, n: 1 } }), g50, 'ua')
+    expect(total.approvals).toBeUndefined()
+    // A description edit keeps them.
+    expect(prepareExpenseSave(prev, emiTpl({ description: 'Phone' }), g50, 'ua').approvals).toEqual({ ub: true })
+    // The patch that writes the edit clears them too.
+    expect(expenseEditPatch(prev, months).approvals).toBeNull()
+  })
+  it('an edit that brings the total under the threshold clears the mark', () => {
+    const prev = emiTpl({ requiresApproval: true })
+    expect(prepareExpenseSave(prev, emiTpl({ emi: { total: 40000, months: 12, n: 1 } }), g50, 'ua').requiresApproval).toBeUndefined()
+  })
+})

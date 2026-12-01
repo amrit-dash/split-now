@@ -1,4 +1,6 @@
 import type { Expense, Recurrence, RecurrenceFreq } from '@/types'
+import { emiInstalment, scaleSplitInput } from './emi'
+import { reallocate } from './fx'
 
 /**
  * Recurring expenses without a server.
@@ -133,7 +135,7 @@ export function occurrenceId(templateId: string, date: string): string {
  */
 export function makeOccurrence(template: Expense, date: string, now = Date.now()): Expense {
   const { recurrence: _r, receiptUrl: _receipt, receiptPath: _path, photos: _photos, ...rest } = template
-  return {
+  const copy: Expense = {
     ...rest,
     id: occurrenceId(template.id, date),
     date,
@@ -141,6 +143,33 @@ export function makeOccurrence(template: Expense, date: string, now = Date.now()
     createdAt: now,
     updatedAt: now,
   }
+  return template.emi ? emiCopy(template, copy) : copy
+}
+
+/** Index of `date` in the series anchored at `anchor` (0 is the anchor itself). */
+function occurrenceIndex(anchor: string, freq: RecurrenceFreq, date: string): number {
+  let n = 0
+  while (nthOccurrence(anchor, freq, n) < date && n < 100_000) n++
+  return n
+}
+
+/**
+ * An EMI copy is instalment n, numbered by its date (the template is 1) rather than by counting
+ * the copies, so a deleted instalment or two phones catching up never shift the numbers. Its
+ * amount is that instalment's share of the total, and who paid and who owes are scaled to it.
+ * The template's split input is in total units, so it is scaled from the total.
+ */
+function emiCopy(template: Expense, copy: Expense): Expense {
+  const emi = template.emi!
+  const n = occurrenceIndex(template.date, template.recurrence?.freq ?? 'monthly', copy.date) + 1
+  const amount = emiInstalment(emi.total, emi.months, n)
+  const out: Expense = { ...copy, amount, emi: { total: emi.total, months: emi.months, n } }
+  if (amount !== template.amount) {
+    out.paidBy = reallocate(template.paidBy, amount)
+    out.splits = reallocate(template.splits, amount)
+  }
+  out.splitInput = scaleSplitInput(template.splitInput, emi.total, amount) ?? template.splitInput
+  return out
 }
 
 /** Everything a client needs to write to catch a template up, or null if nothing is due. */

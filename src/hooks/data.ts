@@ -7,6 +7,7 @@ import type { PayLink } from '@/lib/paylinks'
 import { countable, netBalances, pairwiseDebts } from '@/lib/balances'
 import { simplifyDebts } from '@/lib/simplify'
 import { planCatchUp } from '@/lib/recurrence'
+import { emiCatchUpBlocked } from '@/lib/emi'
 import { todayISO } from '@/lib/id'
 import { mergeFeeds } from '@/lib/activity'
 import { canPurge, countedSettlements, expiredTrash, isDisputed, isPending, liveItems, trashedItems, waitingSettlements } from '@/lib/trust'
@@ -110,7 +111,8 @@ const startExpenses = (id: string) =>
     rewatchWhileFresh(id, () =>
       repo.watchExpenses(id, (l, m) => {
         cb(l, m)
-        catchUpRecurring(l)
+        // The group's members, when this device already has the group, for an EMI's approval check.
+        catchUpRecurring(l, undefined, peekShared<Group | null>(keys.group(id))?.members)
       }),
     ),
   )
@@ -222,10 +224,13 @@ const attempted = new Set<string>()
 /**
  * Recurring expenses: create any occurrences that came due since the group was last
  * opened. Runs on every expense snapshot for a member; writes are idempotent.
+ * An EMI plan waits while it is paid off, used up or waiting for its OK (emiCatchUpBlocked);
+ * it isn't marked attempted then, so a later snapshot (the approval, the group arriving) retries.
  */
-export function catchUpRecurring(expenses: Expense[], today = todayISO()) {
+export function catchUpRecurring(expenses: Expense[], today = todayISO(), members?: Group['members']) {
   for (const e of expenses) {
     if (!e.recurrence || e.deletedAt) continue
+    if (e.emi && emiCatchUpBlocked(e, expenses, members)) continue
     const key = `${e.groupId}/${e.id}@${e.recurrence.nextDate}|${e.recurrence.until ?? ''}`
     if (attempted.has(key)) continue
     const plan = planCatchUp(e, today)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense } from '@/types'
-import { emiInstalment, emiInstalments, emiLabel, emiProgress, emiUntil, scaleSplitInput } from './emi'
+import { emiCatchUpBlocked, emiInstalment, emiInstalments, emiLabel, emiProgress, emiUntil, scaleSplitInput } from './emi'
 
 const tpl: Expense = {
   id: 'e1',
@@ -112,5 +112,27 @@ describe('emiLabel', () => {
     expect(emiLabel({ emi: { total: 1, months: 12, n: 3 } })).toBe('EMI 3 of 12')
     expect(emiLabel({ emi: { total: 1, months: 12, n: 3, payoff: true } })).toBe('EMI paid off')
     expect(emiLabel({})).toBeUndefined()
+  })
+})
+
+describe('emiCatchUpBlocked', () => {
+  const members = { a: { name: 'A', uid: 'u1', color: '' }, b: { name: 'B', uid: 'u2', color: '' } }
+  it('blocks after a pay-off', () => {
+    expect(emiCatchUpBlocked(tpl, [tpl, copy(2, { id: 'e1_payoff', emi: { total: 6000000, months: 12, n: 2, payoff: true } })], members)).toBe(true)
+  })
+  it('blocks once nothing is left', () => {
+    const full = { ...tpl, emi: { total: 1000000, months: 12, n: 1 } }
+    expect(emiCatchUpBlocked(full, [full, copy(2, { emi: { total: 1000000, months: 12, n: 2 } })], members)).toBe(true)
+  })
+  it('blocks while the template waits for approval, and lets it run once approved', () => {
+    const pending = { ...tpl, requiresApproval: true }
+    expect(emiCatchUpBlocked(pending, [pending], members)).toBe(true)
+    const approved = { ...pending, approvals: { u2: true as const } }
+    expect(emiCatchUpBlocked(approved, [approved], members)).toBe(false)
+  })
+  it('blocks an approval-needing template while the members are unknown', () => {
+    const approved = { ...tpl, requiresApproval: true, approvals: { u2: true as const } }
+    expect(emiCatchUpBlocked(approved, [approved])).toBe(true)
+    expect(emiCatchUpBlocked(tpl, [tpl])).toBe(false)
   })
 })

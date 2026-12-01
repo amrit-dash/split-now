@@ -1,8 +1,8 @@
-import type { Cents, Expense, SplitInput } from '@/types'
+import type { Cents, Expense, Group, SplitInput } from '@/types'
 import { reallocate } from './fx'
 import { nthOccurrence } from './recurrence'
 import { allocate } from './splits'
-import { isTrashed } from './trust'
+import { isTrashed, pendingApprovers } from './trust'
 
 export const EMI_MIN_MONTHS = 2
 export const EMI_MAX_MONTHS = 60
@@ -45,6 +45,20 @@ export function emiProgress(template: Expense, all: Expense[]): EmiProgress {
   const left = (template.emi?.total ?? 0) - paid
   const paidOff = parts.some((e) => e.emi?.payoff)
   return { added: parts.length, paid, left, paidOff, ended: paidOff || left <= 0 || !template.recurrence }
+}
+
+/**
+ * Whether catch-up must leave this EMI template alone. A phone with old data still sees
+ * `recurrence` after someone paid the plan off, so the pay-off copy and what's left are checked
+ * too, not just the recurrence. A plan waiting for its OK adds nothing until it is approved;
+ * without the members (group not loaded yet) that can't be judged, so a plan that needs an OK
+ * waits for the next snapshot.
+ */
+export function emiCatchUpBlocked(template: Expense, all: Expense[], members?: Group['members']): boolean {
+  if (all.some((e) => e.id === `${template.id}_payoff`)) return true
+  if (emiProgress(template, all).left <= 0) return true
+  if (!members) return !!template.requiresApproval
+  return pendingApprovers(template, { members }).length > 0
 }
 
 /**

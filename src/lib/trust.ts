@@ -161,17 +161,30 @@ export function flaggableAs(e: Pick<Expense, 'paidBy' | 'splits'>, g: Pick<Group
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-/** Who pays/owes what changed (approvals given for the old numbers no longer apply). */
-export function moneyChanged(prev: Pick<Expense, 'amount' | 'paidBy' | 'splits'>, next: Pick<Expense, 'amount' | 'paidBy' | 'splits'>) {
-  return prev.amount !== next.amount || !same(sortKeys(prev.paidBy), sortKeys(next.paidBy)) || !same(sortKeys(prev.splits), sortKeys(next.splits))
+type MoneyFields = Pick<Expense, 'amount' | 'paidBy' | 'splits' | 'emi'>
+/** Who pays/owes what changed, or an EMI's plan (approvals given for the old numbers no longer apply). */
+export function moneyChanged(prev: MoneyFields, next: MoneyFields) {
+  return (
+    prev.amount !== next.amount ||
+    prev.emi?.total !== next.emi?.total ||
+    prev.emi?.months !== next.emi?.months ||
+    !same(sortKeys(prev.paidBy), sortKeys(next.paidBy)) ||
+    !same(sortKeys(prev.splits), sortKeys(next.splits))
+  )
 }
+/**
+ * The amount an approval threshold is judged on: an EMI plan (the template) by its total, since
+ * agreeing to instalment 1 is agreeing to the whole plan (owner, 1 Dec 2026). Copies use their own.
+ */
+const approvalAmount = (e: Pick<Expense, 'amount' | 'emi' | 'recurringFrom'>): Cents => (e.emi && !e.recurringFrom ? e.emi.total : e.amount)
 const sortKeys = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)))
 
 /**
  * The document to write when saving an expense from the form. Trust fields come from the
  * stored copy (`prev`), never from the form, so an edit can't wipe someone's flag:
  *  - dispute and trash fields are kept as they are,
- *  - requiresApproval is set on create above the threshold; on an edit it follows
+ *  - requiresApproval is set on create above the threshold (an EMI plan judged on its total,
+ *    approvalAmount); on an edit it follows
  *    editApprovalOutcome (src/lib/approval.ts): 'clear' drops it (at or below the threshold, or
  *    approval off: the expense counts at once), 'keep' leaves it as it was, 'rerequest' sets it,
  *  - approvals survive unless the money changed (then only the editor's own stays), except
@@ -189,14 +202,16 @@ export function prepareExpenseSave(prev: Expense | undefined, next: Expense, g: 
     out.deletedAt = prev.deletedAt
     out.deletedBy = prev.deletedBy
   }
-  const outcome = g && prev ? editApprovalOutcome({ group: g, before: prev, after: next }) : undefined
+  const before = prev && { amount: approvalAmount(prev), requiresApproval: prev.requiresApproval }
+  const after = { amount: approvalAmount(next) }
+  const outcome = g && before ? editApprovalOutcome({ group: g, before, after }) : undefined
   if (!g) {
     if (prev?.requiresApproval) out.requiresApproval = true
   } else if (!prev) {
-    if (needsApproval(g, next.amount)) out.requiresApproval = true
+    if (needsApproval(g, after.amount)) out.requiresApproval = true
   } else if (outcome === 'rerequest' || (outcome === 'keep' && prev.requiresApproval)) out.requiresApproval = true
   if (prev?.approvals) {
-    const autoApproved = outcome === 'keep' && prev.amount !== next.amount
+    const autoApproved = outcome === 'keep' && before?.amount !== after.amount
     const kept = moneyChanged(prev, next) && !autoApproved ? (prev.approvals[editorUid] ? { [editorUid]: true as const } : undefined) : prev.approvals
     if (kept && Object.keys(kept).length) out.approvals = kept
   }
@@ -271,7 +286,8 @@ export function prepareOccurrence(o: Expense, g: ApprovalPolicy): Expense {
     updatedBy: _e,
     ...rest
   } = o
-  return needsApproval(g, o.amount) ? { ...rest, requiresApproval: true } : rest
+  // An EMI instalment inherits the plan's OK (the template was judged on the total).
+  return !o.emi && needsApproval(g, o.amount) ? { ...rest, requiresApproval: true } : rest
 }
 
 /**
