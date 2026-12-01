@@ -868,20 +868,18 @@ service cloud.firestore {
         // What an approval threshold is judged on: an EMI plan (the template) by its total, since
         // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount);
         // validEmi keeps that total at least the template's own amount.
-        // An EMI plan (the template) moved: its start date, total, months or last date changed, or
-        // it became an EMI. Instalments are dated from the template, so moving it back would let
-        // a fresh set of instalments in on the old OK: it counts as a money change (approvals
-        // reset, the mark is required above the threshold; src/lib/trust.ts emiPlanMoved).
-        // Clearing the schedule (Stop, the pay-off) is not a move.
+        // An EMI plan (the template) moved: its start date, total or months changed, or it became
+        // an EMI. Instalments are dated from the template, so moving it back would let a fresh
+        // set of instalments in on the old OK: it counts as a money change (approvals reset, the
+        // mark is required above the threshold; src/lib/trust.ts emiPlanMoved). Clearing the
+        // schedule (Stop, the pay-off) is not a move, nor is the last date (Undo after Stop
+        // brings it back; copies are pinned by n <= months and emiDateOk either way).
         function emiPlanMoved(before, after) {
-          let beforeRec = before.get('recurrence', null);
-          let afterRec = after.get('recurrence', null);
           return 'emi' in after && !(after.get('recurringFrom', null) is string)
             && (after.get('date', null) != before.get('date', null)
                 || !('emi' in before)
                 || after.emi.total != before.emi.get('total', null)
-                || after.emi.months != before.emi.get('months', null)
-                || (afterRec != null && afterRec.get('until', null) != (beforeRec == null ? null : beforeRec.get('until', null))));
+                || after.emi.months != before.emi.get('months', null));
         }
         function approvalAmountOf(d) {
           return 'emi' in d && !(d.get('recurringFrom', null) is string) ? d.emi.total : d.amount;

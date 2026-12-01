@@ -107,7 +107,7 @@ import { editAutoApproved } from '@/lib/approval'
 import { CAPTURES_SHOWN_DAYS } from '@/lib/capture'
 import { EMPTY_INBOX_STATE, parseInboxState } from '@/lib/inbox'
 import { expenseEditPatch, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff, prepareSettlementSave } from '@/lib/trust'
-import { EMI_ENDED } from '@/lib/emi'
+import { payOffRefusal } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -1475,7 +1475,10 @@ export function createFirebaseRepo(config: FirebaseOptions, useEmulators: boolea
     async payOffEmi(template, occurrences, payoff) {
       const r = expenseRef(template.groupId, template.id)
       const [stored, group] = await Promise.all([latest<Expense>(r), cachedGroup(template.groupId)])
-      if (!stored || stored.deletedAt || !stored.recurrence) throw new Error(EMI_ENDED)
+      // Refused before anything is written: the batch is fire-and-forget, so a pay-off the rules
+      // turn down (an instalment edited down) would otherwise show as done first.
+      const why = payOffRefusal(stored, payoff)
+      if (why) throw new Error(why)
       const batch = writeBatch(db)
       for (const o of occurrences) batch.set(expenseRef(o.groupId, o.id), prepareOccurrence(o, group ?? {}))
       const next = preparePayOff(payoff, me())

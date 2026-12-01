@@ -36,6 +36,8 @@ import {
   emiSummary,
   emiAddedNow,
   emiReadOnly,
+  emiPlanNote,
+  splitPreview,
   repeatOptions,
   repeatSummary,
   REPEAT_LABEL,
@@ -1104,6 +1106,41 @@ describe('EMI', () => {
     expect(emiReadOnly(copy, [running, copy])).toBe(false)
     expect(emiReadOnly(expense(), [])).toBe(false)
     expect(emiReadOnly(undefined, [])).toBe(false)
+  })
+
+  it('previews the split per month under EMI, from instalment 1', () => {
+    const name = (id: string) => ({ me: 'You', p: 'Priya', r: 'Rahul' })[id] ?? id
+    const ord = ['me', 'p']
+    // ₹60,000 over 12 months: instalment 1 is ₹5,000, ₹2,500 each
+    expect(splitPreview(emiDraft(), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹2,500.00 each a month')
+    expect(splitPreview(emiDraft(), { me: 4000000, p: 2000000 }, ord, name)).toBe('A month: You ₹3,333.33 · Priya ₹1,666.67')
+    // the first instalments carry the odd paise: instalment 1 of ₹60,000.04 is ₹5,000.01
+    expect(splitPreview(emiDraft({ amount: 6000004 }), { me: 3000002, p: 3000002 }, ord, name)).toBe('A month: You ₹2,500.01 · Priya ₹2,500.00')
+    // not an EMI, or the months aren't set yet: the share of the amount
+    expect(splitPreview(emiDraft({ repeat: 'monthly' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')
+    expect(splitPreview(emiDraft({ months: '' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')
+    expect(splitPreview(emiDraft({ repeat: 'never' }), { me: 1, p: 2, r: 3 }, ['me', 'p', 'r'], name)).toBe('You ₹0.01 · Priya ₹0.02 · Rahul ₹0.03')
+    expect(splitPreview(emiDraft({ repeat: 'never' }), { me: 1, p: 2, r: 3, x: 4 }, ['me', 'p', 'r', 'x'], name)).toBe(
+      'You ₹0.01 · Priya ₹0.02 · Rahul ₹0.03 · +1',
+    )
+    expect(splitPreview(emiDraft(), undefined, ord, name)).toBeUndefined()
+  })
+
+  it('says how to change a fixed plan only while it still repeats', () => {
+    const running = expense({
+      emi: { total: 240000, months: 3, n: 1 },
+      amount: 80000,
+      recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2026-12-01' },
+    })
+    const copy = expense({ id: 'e1_2026-11-01', recurringFrom: 'e1', date: '2026-11-01', amount: 80000, emi: { total: 240000, months: 3, n: 2 } })
+    expect(emiPlanNote(running, [running, copy])).toBe('To change the plan, pay off the rest or stop it')
+    expect(emiPlanNote({ ...running, recurrence: undefined }, [running, copy])).toBe('This EMI has ended')
+    // ran its course (a phone with old data may still see the schedule)
+    const last = expense({ id: 'e1_2026-12-01', recurringFrom: 'e1', date: '2026-12-01', amount: 80000, emi: { total: 240000, months: 3, n: 3 } })
+    expect(emiPlanNote(running, [running, copy, last])).toBe('This EMI has ended')
+    const payoff = expense({ id: 'e1_payoff', recurringFrom: 'e1', amount: 80000, emi: { total: 240000, months: 3, n: 3, payoff: true } })
+    expect(emiPlanNote(running, [running, copy, payoff])).toBe('This EMI has ended')
+    expect(emiPlanNote(undefined, [])).toBeUndefined()
   })
 
   it('counts the instalments a back-dated plan adds at once', () => {

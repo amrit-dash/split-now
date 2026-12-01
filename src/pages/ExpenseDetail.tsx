@@ -51,6 +51,8 @@ export default function ExpenseDetail() {
   const patient = usePatience(`${groupId}/${expenseId}`)
   // Hooks before the early returns: the "Added by" line hides in the Minimal look.
   const showAdded = useShows(2)
+  // Pay off the rest now is busy from the tap until the write is sent, so its confirm can't open twice.
+  const [payingOff, setPayingOff] = useState(false)
   const e = expenses?.find((x) => x.id === expenseId)
   // An old link to an import summary pointed here with the group's id: open the group.
   const importLink = !!groupId && expenseId === groupId
@@ -91,25 +93,30 @@ export default function ExpenseDetail() {
           group.members,
           (c) => formatMoney(c, cur),
           (d) => formatDate(d),
+          todayISO(),
         )
       : undefined
   // The template's split input is in the plan's total; its item list shows instalment 1's share.
   const shownInput = e.emi && !e.recurringFrom ? (scaleSplitInput(e.splitInput, e.emi.total, e.amount) ?? e.splitInput) : e.splitInput
 
   const payOff = async () => {
+    if (payingOff) return
     const p = planPayOff(e, expenses, todayISO())
     if (!p) return
-    const ok = await confirm({
-      title: `Add the last ${formatMoney(p.payoff.amount, cur)} today and end this EMI?`,
-      message: 'The instalments already added stay as they are.',
-      confirmLabel: 'Pay off',
-    })
-    if (!ok) return
+    setPayingOff(true)
     try {
+      const ok = await confirm({
+        title: `Add the last ${formatMoney(p.payoff.amount, cur)} today and end this EMI?`,
+        message: 'The instalments already added stay as they are.',
+        confirmLabel: 'Pay off',
+      })
+      if (!ok) return
       await repo.payOffEmi(p.template, p.occurrences, p.payoff)
       toast('EMI paid off', 'ok')
     } catch (err) {
       toast(errText(err), 'err')
+    } finally {
+      setPayingOff(false)
     }
   }
 
@@ -211,12 +218,20 @@ export default function ExpenseDetail() {
             <div className="min-w-0 flex-1 text-sm">
               <div className="font-semibold">{plan.title}</div>
               {plan.detail && <div className="text-muted">{plan.detail}</div>}
+              {plan.payOffNote && !trashed && <div className="text-muted mt-1 text-xs">{plan.payOffNote}</div>}
             </div>
           </div>
           {plan.state === 'running' && !trashed && (
             <div className="mt-3 flex gap-2">
               {plan.canPayOff && (
-                <button type="button" onClick={payOff} className="btn-primary min-h-11 min-w-0 flex-1 whitespace-nowrap" data-testid="emi-payoff">
+                <button
+                  type="button"
+                  onClick={payOff}
+                  disabled={payingOff}
+                  aria-busy={payingOff || undefined}
+                  className="btn-primary min-h-11 min-w-0 flex-1 whitespace-nowrap"
+                  data-testid="emi-payoff"
+                >
                   Pay off the rest now
                 </button>
               )}

@@ -5,6 +5,7 @@ import { formatDate } from '@/lib/locale'
 import {
   buildRecurrence,
   emiAddedNow,
+  emiPlanNote,
   emiSummary,
   REPEAT_LABEL,
   repeatSummary,
@@ -31,6 +32,7 @@ export function MoreCard({
   options,
   planFixed,
   currency,
+  all,
 }: {
   draft: Draft
   dispatch: (a: Action) => void
@@ -40,6 +42,8 @@ export function MoreCard({
   planFixed: boolean
   /** the group's currency, the one an EMI is in */
   currency: string
+  /** the group's expenses, to tell a plan that still repeats from one that has ended */
+  all?: Expense[]
 }) {
   const isOccurrence = !!existing?.recurringFrom
   const repeats = draft.repeat !== 'never'
@@ -48,6 +52,7 @@ export function MoreCard({
   const next = repeats && !emi ? buildRecurrence(draft.repeat, draft.date, draft.until, existing)?.nextDate : undefined
   const plan = emi ? emiSummary(draft, currency) : undefined
   const addedNow = emi && !planFixed ? emiAddedNow(draft, existing) : 0
+  const note = planFixed ? emiPlanNote(existing, all) : undefined
   // The Minimal look shows just the title while folded; the summary is a nicety.
   const showSummary = useShows(2)
   const [open, setOpen] = useState(!!(existing?.recurrence || existing?.emi || draft.notes.trim()))
@@ -139,11 +144,11 @@ export function MoreCard({
             </p>
           )}
           {/* An EMI's plan is spelled out in every look: it's what the person is agreeing to. */}
-          {emi && (plan || addedNow > 0 || planFixed) && (
+          {emi && (plan || addedNow > 0 || note) && (
             <div className="mt-3 space-y-1 text-xs text-muted" data-testid="emi-plan">
               {plan && <p>{plan}</p>}
               {addedNow > 0 && <p>{addedNow} instalments will be added now</p>}
-              {planFixed && <p>To change the plan, pay off the rest or stop it</p>}
+              {note && <p>{note}</p>}
             </div>
           )}
           {repeats && !emi && (

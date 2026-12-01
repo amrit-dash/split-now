@@ -18,6 +18,7 @@ export function DateField({
   'aria-label': ariaLabel,
   clearable = false,
   iconOnly = false,
+  disabled = false,
   className = '',
 }: {
   value: string
@@ -30,6 +31,8 @@ export function DateField({
   clearable?: boolean
   /** just the calendar icon (the date is said beside it, by a selected Today chip); still opens the picker */
   iconOnly?: boolean
+  /** shown but not changeable (an EMI plan's fixed start date) */
+  disabled?: boolean
   className?: string
 }) {
   const ref = useRef<HTMLInputElement>(null)
@@ -51,7 +54,9 @@ export function DateField({
   // "10 Oct" (year only when it isn't this year) so it fits half-width columns on small phones.
   const label = value ? formatDate(value, value.slice(0, 4) !== String(new Date().getFullYear()) ? 'dayYear' : 'day') : placeholder
   return (
-    <div className={`input relative flex min-w-0 items-center gap-1.5 !pl-3.5 !pr-2 focus-within:ring-2 focus-within:ring-brand-500 ${className}`}>
+    <div
+      className={`input relative flex min-w-0 items-center gap-1.5 !pl-3.5 !pr-2 focus-within:ring-2 focus-within:ring-brand-500 ${disabled ? 'opacity-60' : ''} ${className}`}
+    >
       {/* The icon makes room for the date once one is picked (half-width columns on small phones). */}
       <CalendarDays size={16} className={`shrink-0 text-slate-400 ${value && clearable ? 'hidden' : ''}`} aria-hidden />
       {!iconOnly && (
@@ -67,13 +72,14 @@ export function DateField({
         value={value}
         min={min}
         max={max}
+        disabled={disabled}
         onChange={sync}
         onInput={sync}
         onBlur={sync}
         onClick={openPicker}
-        className="absolute inset-0 h-full w-full min-w-0 cursor-pointer appearance-none opacity-0"
+        className={`absolute inset-0 h-full w-full min-w-0 appearance-none opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
       />
-      {clearable && value && (
+      {clearable && value && !disabled && (
         <button
           type="button"
           onClick={() => {

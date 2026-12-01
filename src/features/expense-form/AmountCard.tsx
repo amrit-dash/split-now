@@ -10,6 +10,7 @@ import type { Action, Draft, Errors } from '@/lib/expense-draft'
 import { draftEmoji } from '@/lib/expense-draft'
 import { addDaysISO, quickDay, type Suggestion } from '@/lib/recents'
 import { todayISO } from '@/lib/id'
+import { formatDate } from '@/lib/locale'
 import { DateField } from '@/components/DateField'
 import { MoneyInput } from '@/components/MoneyInput'
 import { Spinner } from '@/components/Misc'
@@ -239,12 +240,20 @@ export function AmountCard({
       {/* Date chips keep their size; Attach takes what's left (icon only on the narrowest phones). */}
       <div className="mt-4 flex gap-1.5">
         {/* With Today or Yesterday picked, the box is just its calendar icon: the chip already says the date. */}
+        {/* A fixed EMI plan's start date is shown, not changeable (like its Total and Months); the chips are off too. */}
         <DateField
           id="expense-date"
           max={emi.on && !emi.fixed ? today : undefined}
-          aria-label={quickDay(draft.date, today) ? `Date: ${quickDay(draft.date, today) === 'today' ? 'today' : 'yesterday'}. Pick another` : 'Date'}
-          iconOnly={!!quickDay(draft.date, today)}
-          className={`!w-auto shrink-0 !py-2 text-sm ${quickDay(draft.date, today) ? 'min-w-11 justify-center' : ''}`}
+          aria-label={
+            emi.fixed
+              ? `Date: ${formatDate(draft.date, 'dayYear')}, fixed by the EMI plan`
+              : quickDay(draft.date, today)
+                ? `Date: ${quickDay(draft.date, today) === 'today' ? 'today' : 'yesterday'}. Pick another`
+                : 'Date'
+          }
+          iconOnly={!emi.fixed && !!quickDay(draft.date, today)}
+          disabled={emi.fixed}
+          className={`!w-auto shrink-0 !py-2 text-sm ${!emi.fixed && quickDay(draft.date, today) ? 'min-w-11 justify-center' : ''}`}
           value={draft.date}
           onChange={(v) => dispatch({ type: 'date', date: v || todayISO() })}
         />
@@ -257,7 +266,8 @@ export function AmountCard({
             type="button"
             onClick={() => dispatch({ type: 'date', date: o.d })}
             aria-pressed={draft.date === o.d}
-            className={`min-h-10 shrink-0 rounded-2xl px-2 text-xs font-semibold ${draft.date === o.d ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
+            disabled={emi.fixed}
+            className={`min-h-10 shrink-0 rounded-2xl px-2 text-xs font-semibold disabled:opacity-40 ${draft.date === o.d ? 'accent-live bg-fill text-on-fill' : 'bg-slate-100 text-slate-700 dark:bg-ink-800 dark:text-slate-300'}`}
           >
             {o.label}
           </button>

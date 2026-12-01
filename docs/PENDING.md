@@ -12,11 +12,18 @@ Built: the `emi` field and rules (with the `emi` flag), `src/lib/emi.ts` (instal
 Open follow-ups:
 
 - [ ] ".00" on whole rupees in the EMI summary (owner's call).
-- [ ] The split card shows each person's share of the total, not per month.
-- [ ] A locked plan's date control is live but ignored.
-- [ ] A stopped or finished plan shows the "pay off or stop" line.
-- [ ] Pay off can silently do nothing when the last instalment is due today.
-- [ ] No busy state on Pay off (a second tap can start another).
+- [ ] A group snapshot that arrives late doesn't rerun catch-up for a plan that waited on it; it heals on the next expenses snapshot.
+- [ ] An instalment's tie-break paisa follows the order of the template's split keys, so an unchanged edit can move one paisa between people, and that resets approvals.
+- [ ] The "auto-approved within" activity line uses the plain amount for an EMI template edit, not the plan's total.
+- [ ] The rules are near the 1000-expression limit on EMI template edits: rerun `tests/firestore.emi-client.test.ts` after any rules change.
+- [ ] With several payers, an EMI's amounts can be off by a few paise when the form is reopened.
+- [ ] Trashing an instalment, editing the plan, then restoring the instalment gives a mismatch.
+- [ ] Restoring a trashed instalment after a pay-off makes the plan add up to more than its total.
+- [ ] An instalment edited up can make catch-up add more than the total.
+- [ ] In a private group, error toasts for EMI writes show the sealed description.
+- [ ] `firebaseRepo.payOffEmi` doesn't unarchive the group for the people in the pay-off, as `localRepo` does (`unarchiveFor`).
+- [ ] `scripts/readme-media.mjs` fails on a path with a space.
+- [ ] The e2e "EMI 1/12" assertion may race the list.
 
 ## Left from 9.2.0 – 9.5.0 (check by hand)
 

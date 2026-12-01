@@ -2,7 +2,7 @@
  * Security-rule tests. Run with: npm run test:rules (starts the Firestore emulator; needs Java 11+).
  */
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import { arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 
@@ -491,8 +491,9 @@ describe('EMI', () => {
       const e1 = doc(db('alice'), 'groups/g1/expenses/e1')
       // a year earlier: a fresh set of instalments would be due, so the old OK can't stay
       await assertFails(updateDoc(e1, { date: '2025-01-05', recurrence: { freq: 'monthly', nextDate: '2025-02-05' }, updatedBy: 'alice' }))
-      // nor can a new last date or a new total within edit auto-approve keep it
-      await assertFails(updateDoc(e1, { recurrence: { freq: 'monthly', nextDate: '2026-02-05', until: '2027-12-05' }, updatedBy: 'alice' }))
+      // a new last date alone is not a move: copies are still pinned by n <= months and their date
+      await assertSucceeds(updateDoc(e1, { recurrence: { freq: 'monthly', nextDate: '2026-02-05', until: '2027-12-05' }, updatedBy: 'alice' }))
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2027-01-05'), copyOf(13, '2027-01-05')))
       await assertSucceeds(
         updateDoc(e1, { date: '2025-01-05', recurrence: { freq: 'monthly', nextDate: '2025-02-05' }, approvals: deleteField(), updatedBy: 'alice' }),
       )
@@ -502,6 +503,22 @@ describe('EMI', () => {
       await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
       await assertSucceeds(updateDoc(doc(db('bob'), 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' } }))
       await assertSucceeds(updateDoc(e1, { recurrence: deleteField(), updatedBy: 'alice' }))
+    })
+
+    it('Stop then Undo on an approved plan keeps its OK', async () => {
+      const recurrence = { freq: 'monthly', nextDate: '2026-02-05', until: '2026-12-05' }
+      await seed({ ...tpl, recurrence, requiresApproval: true, approvals: { bob: true } })
+      const e1 = doc(db('alice'), 'groups/g1/expenses/e1')
+      await assertSucceeds(updateDoc(e1, { recurrence: deleteField(), updatedBy: 'alice' }))
+      // Undo writes the schedule back as it was, approvals untouched
+      await assertSucceeds(updateDoc(e1, { recurrence, updatedBy: 'alice' }))
+      let approvals: unknown
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        approvals = (await getDoc(doc(ctx.firestore(), 'groups/g1/expenses/e1'))).data()?.approvals
+      })
+      expect(approvals).toEqual({ bob: true })
+      // and the plan still counts as approved: the next instalment can come
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05')))
     })
 
     it('a moved plan above the threshold must carry the mark, and edit auto-approve does not cover a move', async () => {

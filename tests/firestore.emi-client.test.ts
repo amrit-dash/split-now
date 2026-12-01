@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing'
 import { deleteField, doc, setDoc, writeBatch } from 'firebase/firestore'
 import type { Expense } from '../src/types'
-import { emiInstalment, emiUntil, payOffFits, planPayOff } from '../src/lib/emi'
+import { EMI_PAYOFF_MISMATCH, emiInstalment, emiUntil, payOffDraft, payOffFits, payOffRefusal, planPayOff } from '../src/lib/emi'
 import { firstNextDate, planCatchUp } from '../src/lib/recurrence'
 import { prepareOccurrence, preparePayOff } from '../src/lib/trust'
 
@@ -120,8 +120,8 @@ describe('EMI pay-off from the app', () => {
   }
 
   /** bob taps Pay off the rest now on 15 Oct, when instalment 5 is due and not yet added. */
-  function payOffBatch(tpl: Expense, all: Expense[]) {
-    const plan = planPayOff(tpl, all, '2026-10-15', 5)
+  function payOffBatch(tpl: Expense, all: Expense[], build = planPayOff) {
+    const plan = build(tpl, all, '2026-10-15', 5)
     if (!plan) throw new Error('nothing to pay off')
     const fs = env.authenticatedContext('bob').firestore()
     const batch = writeBatch(fs)
@@ -150,8 +150,12 @@ describe('EMI pay-off from the app', () => {
     const { tpl, all } = await stored((copies) =>
       copies.map((c, i) => (i === 0 ? { ...c, amount: 1000, paidBy: { alice: 1000 }, splits: { alice: 500, bob: 500 } } : c)),
     )
-    const { batch, payoff } = payOffBatch(tpl, all)
+    // The app never builds it (planPayOff is null, the repos refuse it with EMI_PAYOFF_MISMATCH);
+    // written anyway, unchecked, the rules refuse it too.
+    if (planPayOff(tpl, all, '2026-10-15', 5)) throw new Error('planPayOff should refuse it')
+    const { batch, payoff } = payOffBatch(tpl, all, payOffDraft)
     if (payOffFits(payoff, tpl)) throw new Error('payOffFits disagrees')
+    if (payOffRefusal(tpl, payoff) !== EMI_PAYOFF_MISMATCH) throw new Error('payOffRefusal disagrees')
     await assertFails(batch.commit())
   })
 })

@@ -1,5 +1,7 @@
 import type { Cents, Expense, Group, SplitInput } from '@/types'
 import { reallocate } from './fx'
+import { todayISO } from './id'
+import { formatMoney } from './money'
 import { emiPart, nthOccurrence, planCatchUp } from './recurrence'
 import { allocate } from './splits'
 import { isDisputed, isTrashed, pendingApprovers } from './trust'
@@ -9,6 +11,8 @@ export const EMI_MAX_MONTHS = 60
 
 /** A pay-off for a plan that has already ended (paid off, stopped or run its course, maybe on another phone). */
 export const EMI_ENDED = 'This EMI has already ended.'
+/** A pay-off the rules would refuse (an instalment was edited down): said before anything is written. */
+export const EMI_PAYOFF_MISMATCH = 'The instalments no longer add up to the plan, so it can’t be paid off here'
 
 /**
  * Instalment `k` (1-based) of `total` over `months`. The remainder goes one minor unit at a time
@@ -89,6 +93,15 @@ export function scaleSplitInput(input: SplitInput | undefined, from: Cents, to: 
   return out
 }
 
+/**
+ * What an approver is agreeing to on an EMI plan (the template): the whole plan, since that is what
+ * the approval threshold judges ("EMI · ₹60,000.00 over 12 months"). Nothing for an instalment.
+ */
+export function emiApprovalLine(e: Pick<Expense, 'emi' | 'recurringFrom'>, currency: string): string | undefined {
+  if (!e.emi || e.recurringFrom) return undefined
+  return `EMI · ${formatMoney(e.emi.total, currency)} over ${e.emi.months} months`
+}
+
 export function emiLabel(e: Pick<Expense, 'emi'>): string | undefined {
   if (!e.emi) return undefined
   return e.emi.payoff ? 'EMI paid off' : `EMI ${e.emi.n} of ${e.emi.months}`
@@ -115,9 +128,16 @@ export interface EmiPayOff {
  * is counted twice; one already in the list (another phone added it) is neither written again
  * nor counted again. The pay-off has a fixed id, so two people tapping at once write one
  * document. Null when there is nothing to pay off: no plan, no schedule (stopped or ended; the
- * rules refuse it then), already paid off, or nothing left. Who creates it is the repo's job.
+ * rules refuse it then), already paid off, nothing left, or a pay-off the rules would refuse
+ * (payOffFits: an instalment was edited down). Who creates it is the repo's job.
  */
 export function planPayOff(template: Expense, all: Expense[], today: string, now = Date.now()): EmiPayOff | null {
+  const p = payOffDraft(template, all, today, now)
+  return p && payOffFits(p.payoff, template) ? p : null
+}
+
+/** planPayOff without the rules' bound: what the pay-off would be (for the card's reason, and the rules tests). */
+export function payOffDraft(template: Expense, all: Expense[], today: string, now = Date.now()): EmiPayOff | null {
   const emi = template.emi
   if (!emi || template.recurringFrom || !template.recurrence) return null
   const progress0 = emiProgress(template, all)
@@ -141,12 +161,16 @@ export interface EmiCardText {
   detail?: string
   /** Whether to offer Pay off the rest now (the rules would refuse it otherwise). */
   canPayOff: boolean
+  /** Why a running plan can't be paid off here, when it isn't obvious (the instalments no longer add up). */
+  payOffNote?: string
 }
 
 /**
  * What the template's EMI card says. Pay off the rest now is offered only while the plan runs,
- * isn't in the trash, has something left and isn't waiting for its OK or flagged (the rules
- * refuse a pay-off then, as they refuse the catch-up).
+ * isn't in the trash, isn't waiting for its OK or flagged (the rules refuse a pay-off then, as
+ * they refuse the catch-up), and planPayOff has something to write today: not when the last
+ * instalment is due today (catch-up adds it and nothing is left), nor when the rules would refuse
+ * it (then the card says why).
  */
 export function emiCard(
   template: Expense,
@@ -154,6 +178,7 @@ export function emiCard(
   members: Group['members'] | undefined,
   money: (c: Cents) => string,
   date: (iso: string) => string,
+  today = todayISO(),
 ): EmiCardText {
   const emi = template.emi
   if (!emi) return { state: 'done', title: '', canPayOff: false }
@@ -162,12 +187,27 @@ export function emiCard(
   if (paidOff) return { state: 'paidOff', title: `Paid off · ${of}`, canPayOff: false }
   if (left <= 0) return { state: 'done', title: `Done · ${of}`, canPayOff: false }
   if (!template.recurrence) return { state: 'stopped', title: `Stopped · ${of} added`, canPayOff: false }
-  return {
+  const card: EmiCardText = {
     state: 'running',
     title: `EMI · ${money(emiInstalment(emi.total, emi.months, emi.months))} a month`,
     detail: `${of} added · ${money(left)} left · next on ${date(template.recurrence.nextDate)}`,
-    canPayOff: !isTrashed(template) && !emiCatchUpBlocked(template, all, members),
+    canPayOff: false,
   }
+  if (isTrashed(template) || emiCatchUpBlocked(template, all, members)) return card
+  const draft = payOffDraft(template, all, today)
+  if (!draft) return card
+  if (!payOffFits(draft.payoff, template)) return { ...card, payOffNote: EMI_PAYOFF_MISMATCH }
+  return { ...card, canPayOff: true }
+}
+
+/**
+ * Why a repo refuses a pay-off before writing anything, checked against the stored template: the
+ * plan ended (stopped, paid off, in the trash), or the rules would refuse it (payOffFits). In
+ * production the write is fire-and-forget, so without this a refused pay-off would show as done first.
+ */
+export function payOffRefusal(stored: Expense | undefined, payoff: Pick<Expense, 'amount' | 'emi'>): string | null {
+  if (!stored || stored.deletedAt || !stored.recurrence) return EMI_ENDED
+  return payOffFits(payoff, stored) ? null : EMI_PAYOFF_MISMATCH
 }
 
 /**

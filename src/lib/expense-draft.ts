@@ -5,7 +5,7 @@ import { cleanSvg } from '../../shared/svg-icon'
 import { cleanIconImage } from '../../shared/icon-ai'
 import { CURRENCIES, formatMoney, fromHundredths, minorDigits } from './money'
 import { convertExpense, reallocate, toOriginal, type FxRate } from './fx'
-import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiUntil, scaleSplitInput } from './emi'
+import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiProgress, emiUntil, scaleSplitInput } from './emi'
 import { formatDate } from './locale'
 import { computeSplits, SplitError } from './splits'
 import type { ParsedReceipt } from './ocr-parse'
@@ -627,6 +627,38 @@ export function repeatOptions(a: { emiOn: boolean; draft: Pick<Draft, 'repeat' |
 export function emiReadOnly(existing?: Expense, all?: Expense[]): boolean {
   if (!existing?.emi || existing.recurringFrom) return false
   return !existing.recurrence || emiLocked(existing, all)
+}
+
+/**
+ * The line under a fixed plan's Months: how to change it while it still repeats, else that it
+ * has ended (stopped, paid off or run its course), where "pay off the rest or stop it" makes no sense.
+ */
+export function emiPlanNote(existing?: Expense, all: Expense[] = []): string | undefined {
+  if (!existing?.emi || existing.recurringFrom) return undefined
+  return emiProgress(existing, all).ended ? 'This EMI has ended' : 'To change the plan, pay off the rest or stop it'
+}
+
+/**
+ * The split card's one-line preview: "₹300.00 each" when everyone pays the same, else the first
+ * few shares. Under EMI the form's amount is the plan's total, so the shares are shown per month,
+ * from instalment 1 as it will be stored (toExpense: reallocate to emiInstalment(total, months, 1)).
+ */
+export function splitPreview(d: Draft, splits: Record<MemberId, Cents> | undefined, order: MemberId[], name: (id: MemberId) => string): string | undefined {
+  if (!splits) return undefined
+  const months = emiMonths(d)
+  const monthly = d.repeat === 'emi' && !!months && validAmount(d) && d.amount >= months
+  const shown = monthly ? reallocate(splits, emiInstalment(d.amount as Cents, months, 1)) : splits
+  const parts = order.filter((id) => shown[id] !== undefined).map((id) => [id, shown[id]] as const)
+  const same = parts.length > 1 && parts.every(([, v]) => v === parts[0][1])
+  const line = same
+    ? `${formatMoney(parts[0][1], d.cur)} each`
+    : parts
+        .slice(0, 3)
+        .map(([id, v]) => `${name(id)} ${formatMoney(v, d.cur)}`)
+        .join(' · ') + (parts.length > 3 ? ` · +${parts.length - 3}` : '')
+  // "a month" goes where a narrow card won't cut it off: after "each", else in front of the list.
+  if (!monthly) return line
+  return same ? `${line} a month` : `A month: ${line}`
 }
 
 /**

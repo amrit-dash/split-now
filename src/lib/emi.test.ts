@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense } from '@/types'
 import {
+  EMI_ENDED,
+  EMI_PAYOFF_MISMATCH,
+  emiApprovalLine,
   emiCard,
   emiCatchUpBlocked,
   emiChip,
@@ -9,7 +12,9 @@ import {
   emiLabel,
   emiProgress,
   emiUntil,
+  payOffDraft,
   payOffFits,
+  payOffRefusal,
   planPayOff,
   scaleSplitInput,
 } from './emi'
@@ -206,6 +211,21 @@ describe('planPayOff', () => {
     expect(p?.splits).toEqual({ a: 3000000, b: 1500000 })
   })
 
+  it('is null when the rules would refuse the pay-off (an instalment was edited down)', () => {
+    const down = [running, copy(2, { id: 'e1_2027-02-05', date: '2027-02-05', amount: 100000 }), copy(3, { id: 'e1_2027-03-05', date: '2027-03-05' })]
+    // the unchecked draft is what the rules would see, and it doesn't fit
+    const draft = payOffDraft(running, down, '2027-03-20', 99)
+    expect(draft?.payoff.amount).toBe(4900000)
+    expect(draft && payOffFits(draft.payoff, running)).toBe(false)
+    expect(planPayOff(running, down, '2027-03-20', 99)).toBeNull()
+  })
+
+  it('is null when the last instalment is due today (catch-up adds it, nothing is left)', () => {
+    const two: Expense = { ...tpl, emi: { total: 1000000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2027-02-05', until: '2027-02-05' } }
+    expect(planPayOff(two, [two], '2027-02-05', 99)).toBeNull()
+    expect(planPayOff(two, [two], '2027-02-04', 99)?.payoff.amount).toBe(500000)
+  })
+
   it('is null once paid off, with nothing left, or when the plan no longer repeats', () => {
     const payoff = copy(4, { id: 'e1_payoff', amount: 4500000, emi: { total: 6000000, months: 12, n: 4, payoff: true } })
     expect(planPayOff(running, [...added, payoff], '2027-03-20')).toBeNull()
@@ -213,6 +233,28 @@ describe('planPayOff', () => {
     expect(planPayOff(small, [small, ...added.slice(1)], '2027-03-20')).toBeNull()
     expect(planPayOff({ ...running, recurrence: undefined }, added, '2027-03-20')).toBeNull()
     expect(planPayOff({ ...running, emi: undefined }, added, '2027-03-20')).toBeNull()
+  })
+})
+
+describe('payOffRefusal', () => {
+  const running: Expense = { ...tpl, recurrence: { freq: 'monthly', nextDate: '2027-04-05' } }
+  const payoff = (amount: number) => copy(4, { id: 'e1_payoff', amount, emi: { total: 6000000, months: 12, n: 4, payoff: true } })
+  it('says why the repos refuse a pay-off before writing anything', () => {
+    expect(payOffRefusal(running, payoff(4500000))).toBeNull()
+    expect(payOffRefusal(running, payoff(4500001))).toBe(EMI_PAYOFF_MISMATCH)
+    expect(payOffRefusal(undefined, payoff(4500000))).toBe(EMI_ENDED)
+    expect(payOffRefusal({ ...running, recurrence: undefined }, payoff(4500000))).toBe(EMI_ENDED)
+    expect(payOffRefusal({ ...running, deletedAt: 5 }, payoff(4500000))).toBe(EMI_ENDED)
+  })
+})
+
+describe('emiApprovalLine', () => {
+  it('spells out the whole plan for a template, which is what the OK is for', () => {
+    expect(emiApprovalLine({ emi: { total: 6000000, months: 12, n: 1 } }, 'INR')).toBe('EMI · ₹60,000.00 over 12 months')
+  })
+  it('is nothing for an instalment or a plain expense', () => {
+    expect(emiApprovalLine({ emi: { total: 6000000, months: 12, n: 2 }, recurringFrom: 'e1' }, 'INR')).toBeUndefined()
+    expect(emiApprovalLine({}, 'INR')).toBeUndefined()
   })
 })
 
@@ -232,7 +274,7 @@ describe('emiCard', () => {
   const added = [running, copy(2), copy(3)]
 
   it('shows progress and offers the pay-off on a running plan', () => {
-    expect(emiCard(running, added, members, money, date)).toEqual({
+    expect(emiCard(running, added, members, money, date, '2027-03-20')).toEqual({
       state: 'running',
       title: 'EMI · ₹5,000 a month',
       detail: '3 of 12 added · ₹45,000 left · next on 04-05',
@@ -263,6 +305,23 @@ describe('emiCard', () => {
     const ended = { ...running, recurrence: undefined }
     const all = [ended, ...Array.from({ length: 11 }, (_, i) => copy(i + 2))]
     expect(emiCard(ended, all, members, money, date)).toMatchObject({ state: 'done', title: 'Done · 12 of 12', canPayOff: false })
+  })
+
+  it('offers no pay-off, and says why, when the instalments no longer add up to the plan', () => {
+    const down = [running, copy(2, { id: 'e1_2027-02-05', date: '2027-02-05', amount: 100000 }), copy(3, { id: 'e1_2027-03-05', date: '2027-03-05' })]
+    expect(emiCard(running, down, members, money, date, '2027-03-20')).toMatchObject({
+      state: 'running',
+      canPayOff: false,
+      payOffNote: 'The instalments no longer add up to the plan, so it can’t be paid off here',
+    })
+  })
+
+  it('offers no pay-off when the last instalment is due today (tapping it would do nothing)', () => {
+    const two: Expense = { ...tpl, emi: { total: 1000000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2027-02-05', until: '2027-02-05' } }
+    const card = emiCard(two, [two], members, money, date, '2027-02-05')
+    expect(card.canPayOff).toBe(false)
+    expect(card.payOffNote).toBeUndefined()
+    expect(emiCard(two, [two], members, money, date, '2027-02-04').canPayOff).toBe(true)
   })
 
   it('never shows a negative amount left, and offers no pay-off then', () => {

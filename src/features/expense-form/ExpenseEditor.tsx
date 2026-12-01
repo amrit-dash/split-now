@@ -757,6 +757,7 @@ export function ExpenseEditor({
         options={repeatOptions({ emiOn, draft, existing, all: allExpenses })}
         planFixed={planFixed}
         currency={group.currency}
+        all={allExpenses}
       />
 
       {/* Open items are a niche path: the Minimal look leaves the offer out. */}

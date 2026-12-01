@@ -455,9 +455,23 @@ describe('EMI approval is judged on the total', () => {
     expect(expenseEditPatch(prev, out, { keepApprovals: true }).approvals).toBeNull()
     const autoG = { ...g50, editAutoApprove: 1000 }
     expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG, 'uc').approvals).toBeUndefined()
-    // a new last date moves it too
-    const until = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2028-09-01' } })
-    expect(emiPlanMoved(prev, until)).toBe(true)
+  })
+  it('a new last date alone is not a move: copies are pinned by n <= months and the date check', () => {
+    const prev = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' } })
+    expect(emiPlanMoved(prev, { ...prev, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2028-09-01' } })).toBe(false)
+  })
+  it('Undo after Stop (the schedule comes back) is not a move and keeps the approvals', () => {
+    const running = emiTpl({
+      date: '2026-10-01',
+      requiresApproval: true,
+      approvals: { ub: true, uc: true },
+      recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' },
+    })
+    const stopped = { ...running, recurrence: undefined }
+    expect(emiPlanMoved(stopped, running)).toBe(false)
+    expect(moneyChanged(stopped, running)).toBe(false)
+    expect(prepareExpenseSave(stopped, running, g50, 'ua').approvals).toEqual({ ub: true, uc: true })
+    expect(expenseEditPatch(stopped, running).approvals).toBeUndefined()
   })
   it('a moved plan above the threshold is marked even if it was not before', () => {
     const prev = emiTpl({ date: '2026-10-01' })

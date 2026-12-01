@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { Equal, Percent, ReceiptText, Scale, SlidersHorizontal, Sigma } from 'lucide-react'
 import type { Group, MemberId, SplitType } from '@/types'
-import { formatMoney } from '@/lib/money'
-import { describeSplit, validAmount, type Action, type Draft } from '@/lib/expense-draft'
+import { describeSplit, splitPreview, validAmount, type Action, type Draft } from '@/lib/expense-draft'
 import { Sheet } from '@/components/Sheet'
 import { useShows } from '@/components/Hint'
 import { SameHint, SplitFooter, nameOf } from './bits'
@@ -51,18 +50,8 @@ export function SplitCard({
   const [moreWays, setMoreWays] = useState(false)
   const types = allWays || moreWays || MORE_WAYS.includes(draft.splitType) ? TYPES : TYPES.filter((t) => !MORE_WAYS.includes(t.value))
   const Icon = TYPES.find((t) => t.value === draft.splitType)?.icon ?? Equal
-  // A one-line preview: "₹300.00 each" when everyone pays the same, else the first few shares.
-  let detail: string | undefined
-  if (splits) {
-    const parts = order.filter((id) => splits[id] !== undefined).map((id) => [id, splits[id]] as const)
-    const same = parts.length > 1 && parts.every(([, v]) => v === parts[0][1])
-    detail = same
-      ? `${formatMoney(parts[0][1], draft.cur)} each`
-      : parts
-          .slice(0, 3)
-          .map(([id, v]) => `${nameOf(group, me, id)} ${formatMoney(v, draft.cur)}`)
-          .join(' · ') + (parts.length > 3 ? ` · +${parts.length - 3}` : '')
-  }
+  // A one-line preview: "₹300.00 each" when everyone pays the same, else the first few shares; per month under EMI.
+  const detail = splitPreview(draft, splits, order, (id) => nameOf(group, me, id))
   return (
     <>
       <SummaryCard

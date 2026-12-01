@@ -772,7 +772,7 @@ Object.assign(SCENES, {
     settings('Add expense', [
       { kind: 'field', label: 'What was it for?', value: 'Phone', icon: '🛍️' },
       { kind: 'row', label: 'More', value: 'Doesn’t repeat · No notes', mark: 'more' },
-      { kind: 'chips', mark: 'repeat', items: [{ label: 'Monthly' }, { label: 'Yearly' }, { label: 'EMI', on: true }] },
+      { kind: 'chips', mark: 'repeat', items: [{ label: 'Monthly' }, { label: 'EMI', on: true }, { label: 'Yearly' }] },
       { kind: 'field', label: 'Total · Months', value: '₹60,000 · 12', mark: 'total-months' },
       { kind: 'note', label: '₹5,000 a month · 12 instalments' },
     ]),

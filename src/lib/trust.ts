@@ -164,19 +164,16 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 type PlanFields = Pick<Expense, 'date' | 'emi' | 'recurrence' | 'recurringFrom'>
 type MoneyFields = Pick<Expense, 'amount' | 'paidBy' | 'splits'> & Partial<PlanFields>
 /**
- * An EMI plan (the template) moved: its start date, total, months or last date changed, or it
- * became an EMI. Its instalments are dated from the template, so moving the date back would let
- * a whole new set of instalments in on the old OK; the rules treat it as a money change
- * (firestore.rules emiPlanMoved). Clearing the schedule (Stop, the pay-off) is not a move.
+ * An EMI plan (the template) moved: its start date, total or months changed, or it became an
+ * EMI. Its instalments are dated from the template, so moving the date back would let a whole
+ * new set of instalments in on the old OK; the rules treat it as a money change
+ * (firestore.rules emiPlanMoved). Clearing the schedule (Stop, the pay-off) is not a move, and
+ * neither is the last date: Undo after Stop brings the schedule back, and copies are pinned by
+ * n <= months and the date check anyway, so a new `until` can't let more in.
  */
 export function emiPlanMoved(prev: Partial<PlanFields>, next: Partial<PlanFields>): boolean {
   if (!next.emi || next.recurringFrom) return false
-  return (
-    prev.date !== next.date ||
-    prev.emi?.total !== next.emi.total ||
-    prev.emi?.months !== next.emi.months ||
-    (!!next.recurrence && (next.recurrence.until ?? null) !== (prev.recurrence?.until ?? null))
-  )
+  return prev.date !== next.date || prev.emi?.total !== next.emi.total || prev.emi?.months !== next.emi.months
 }
 /** Who pays/owes what changed, or an EMI's plan moved (approvals given for the old numbers no longer apply). */
 export function moneyChanged(prev: MoneyFields, next: MoneyFields) {
