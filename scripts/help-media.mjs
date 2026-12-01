@@ -143,7 +143,8 @@ const byId = (page, id) => page.getByTestId(id).first()
 
 /*
  * The shots. `go` opens and sets up the screen; `marks` maps a step number (1-based, as Help numbers
- * them) to the part it's about; `within` crops to one element (a sheet) instead of the page.
+ * them) to the part it's about; `within` crops to one element (a sheet) instead of the page;
+ * `frame` lists parts the crop must hold whole without a marker (a card that would otherwise be cut).
  */
 const SHOTS = [
   {
@@ -214,6 +215,8 @@ const SHOTS = [
       1: byId(page, 'emi-mode'),
       2: byId(page, 'emi-fields'),
     }),
+    // the whole amount card, down past its date chips, so the picture doesn't end through them
+    frame: (page) => [byId(page, 'emi-fields').locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " card ")][1]')],
   },
   {
     id: 'settle-up-upi',
@@ -364,13 +367,17 @@ async function main() {
         if (b) marks.push({ step: Number(step), ...b })
         else console.warn(`  ${shot.id}: step ${step} isn't on screen, no marker`)
       }
-      // The crop: one element (a sheet), or the band of the page that holds every marked part.
+      // The crop: one element (a sheet), or the band of the page that holds every marked part (and every framed one).
       let crop
       if (shot.within) crop = await box(byId(page, shot.within))
       else {
+        const framed = []
+        for (const loc of shot.frame?.(page) ?? []) framed.push(await box(loc))
+        const parts = [...marks, ...framed]
         // room above the first part for its heading (a sheet's title, a card's label)
-        const top = Math.max(0, Math.min(...marks.map((m) => m.y)) - MARGIN * 4)
-        const bottom = Math.min(H, Math.max(...marks.map((m) => m.y + m.height)) + MARGIN * 2)
+        const top = Math.max(0, Math.min(...parts.map((m) => m.y)) - MARGIN * 4)
+        // a framed part ends the picture just past its edge, before the next card starts (cards sit 12 px apart)
+        const bottom = Math.min(H, Math.max(...marks.map((m) => m.y + m.height + MARGIN * 2), ...framed.map((m) => m.y + m.height + 6)))
         const grow = Math.max(0, MIN_CROP - (bottom - top))
         const y = Math.max(0, top - grow / 2)
         crop = { x: 0, y, width: W, height: Math.min(H - y, bottom - top + grow) }
