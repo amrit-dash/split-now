@@ -4,13 +4,15 @@ import { expenseEmoji, guessExpenseIcon, isIcon } from './icons'
 import { cleanSvg } from '../../shared/svg-icon'
 import { cleanIconImage } from '../../shared/icon-ai'
 import { CURRENCIES, formatMoney, fromHundredths, minorDigits } from './money'
-import { convertExpense, toOriginal, type FxRate } from './fx'
+import { convertExpense, reallocate, toOriginal, type FxRate } from './fx'
+import { EMI_MAX_MONTHS, EMI_MIN_MONTHS, emiInstalment, emiInstalments, emiUntil, scaleSplitInput } from './emi'
+import { formatDate } from './locale'
 import { computeSplits, SplitError } from './splits'
 import type { ParsedReceipt } from './ocr-parse'
 import { suggestCategory, type MerchantMemory } from './merchants'
 import type { QuickPrefill } from './nl-expense'
 import { sanitizeSplit, type LastSplit, type Suggestion } from './recents'
-import { firstNextDate, nextAfter } from './recurrence'
+import { FREQ_LABEL, firstNextDate, nextAfter } from './recurrence'
 import { groupLabels } from './shortNames'
 import { todayISO, uid } from './id'
 import { titleCase } from './text'
@@ -88,9 +90,11 @@ export interface Draft {
   split: SplitDraft
   /** a suggestion was just picked: hide the chips until the description is typed again */
   picked: boolean
-  repeat: RecurrenceFreq | 'never'
-  /** last date of the repeat, or '' for never */
+  repeat: Repeat
+  /** last date of the repeat, or '' for never (not used by an EMI, which ends after `months`) */
   until: string
+  /** an EMI's number of monthly instalments, as typed ('' while empty) */
+  months: string
   /** the exchange rate locked for a foreign-currency expense; null until known */
   fx: FxRate | null
   /** the group (and its currency) the payer and split were seeded for; a different group re-seeds */
@@ -106,7 +110,12 @@ export const SPLIT_TYPE_LABEL: Record<SplitType, string> = {
   itemized: 'Split by items',
 }
 
-export const REPEAT_OPTIONS: Array<RecurrenceFreq | 'never'> = ['never', 'weekly', 'fortnightly', 'monthly', 'yearly']
+/** Repeat's choices: a frequency, or an EMI (a total paid in equal monthly instalments, src/lib/emi.ts). */
+export type Repeat = RecurrenceFreq | 'never' | 'emi'
+
+export const REPEAT_OPTIONS: Repeat[] = ['never', 'weekly', 'fortnightly', 'monthly', 'emi', 'yearly']
+
+export const REPEAT_LABEL: Record<Repeat, string> = { never: 'Never', ...FREQ_LABEL, emi: 'EMI' }
 
 // ---- Seeding -------------------------------------------------------------------------
 
@@ -224,7 +233,12 @@ export function initialDraft(a: SeedArgs): Draft {
   const cur = src ? (src.original?.currency ?? group.currency) : (q?.currency ?? capture?.currency ?? a.lastCurrency ?? group.currency)
   // Money received keeps its receiver in `splits`: that's who the form shows under "Received by".
   const handled = src ? handlersOf(src) : {}
-  const paidBy = src ? (src.original ? toOriginal(handled, src.original) : handled) : {}
+  // An EMI template is edited as its plan: the form shows the total, so who paid is scaled up to it.
+  const plan = existing?.emi && !existing.recurringFrom ? existing.emi : undefined
+  const paidBy = src ? (src.original ? toOriginal(handled, src.original) : plan ? reallocate(handled, plan.total) : handled) : {}
+  // "Add again" of an EMI template is one instalment, but its stored split input is in total units.
+  const againPlan = !existing && src?.emi && !src.recurringFrom ? src.emi : undefined
+  const srcInput = againPlan ? scaleSplitInput(src?.splitInput, againPlan.total, src?.amount ?? 0) : src?.splitInput
   const payerIds = Object.keys(paidBy)
   const multiPay = payerIds.length > 1
   const description = src?.description ?? q?.description ?? capture?.merchant ?? ''
@@ -239,7 +253,7 @@ export function initialDraft(a: SeedArgs): Draft {
       : undefined
   return {
     cur,
-    amount: src ? (src.original?.amount ?? src.amount) : (q?.amount ?? capture?.amount),
+    amount: plan ? plan.total : src ? (src.original?.amount ?? src.amount) : (q?.amount ?? capture?.amount),
     description,
     category: src?.category ?? q?.category ?? suggested ?? 'other',
     catTouched: !!src || !!q?.category,
@@ -253,7 +267,7 @@ export function initialDraft(a: SeedArgs): Draft {
     payers: multiPay ? { ...paidBy } : {},
     splitType: src?.splitType ?? (quickExact ? 'exact' : quickPeople?.length ? 'equal' : (last.splitType ?? 'equal')),
     split: fromSplitInput(
-      src?.splitInput ??
+      srcInput ??
         (quickExact
           ? { selected: Object.keys(quickExact), exact: { ...quickExact } }
           : quickPeople?.length
@@ -262,8 +276,10 @@ export function initialDraft(a: SeedArgs): Draft {
       order,
     ),
     picked: !!src,
-    repeat: existing?.recurrence?.freq ?? 'never',
-    until: existing?.recurrence?.until ?? '',
+    // A stopped or finished plan still opens as an EMI (it keeps its label); saving doesn't restart it.
+    repeat: plan ? 'emi' : (existing?.recurrence?.freq ?? 'never'),
+    until: plan ? '' : (existing?.recurrence?.until ?? ''),
+    months: plan ? String(plan.months) : '',
     fx: existing?.original ? { rate: existing.original.rate, date: existing.original.rateDate, source: existing.original.source } : null,
     seededFor: { id: group.id, currency: group.currency },
   }
@@ -287,8 +303,9 @@ export type Action =
   | { type: 'currency'; cur: string }
   | { type: 'date'; date: string }
   | { type: 'notes'; notes: string }
-  | { type: 'repeat'; repeat: RecurrenceFreq | 'never' }
+  | { type: 'repeat'; repeat: Repeat }
   | { type: 'until'; until: string }
+  | { type: 'months'; months: string }
   | { type: 'fx'; fx: FxRate | null }
   | { type: 'payer'; id: MemberId }
   | { type: 'multiPay'; on: boolean }
@@ -383,6 +400,8 @@ export function reduce(d: Draft, a: Action): Draft {
       return { ...d, repeat: a.repeat }
     case 'until':
       return { ...d, until: a.until }
+    case 'months':
+      return { ...d, months: a.months }
     case 'fx':
       return { ...d, fx: a.fx }
     case 'payer':
@@ -523,7 +542,7 @@ export function selectSplits(d: Draft, order: MemberId[], me: MemberId, personal
   }
 }
 
-export type ErrorKey = 'amount' | 'description' | 'payers' | 'split' | 'fx' | 'until'
+export type ErrorKey = 'amount' | 'description' | 'payers' | 'split' | 'fx' | 'until' | 'months' | 'date' | 'cur'
 export type Errors = Partial<Record<ErrorKey, string>>
 
 export interface DraftCtx {
@@ -531,6 +550,34 @@ export interface DraftCtx {
   order: MemberId[]
   me: MemberId
   personal: boolean
+  /** today's local date (an EMI can't start later); defaults to the real one */
+  today?: string
+}
+
+/** An EMI's months as a whole number from 2 to 60, else undefined. */
+export function emiMonths(d: Pick<Draft, 'months'>): number | undefined {
+  const n = Number(d.months.trim() || Number.NaN)
+  return Number.isInteger(n) && n >= EMI_MIN_MONTHS && n <= EMI_MAX_MONTHS ? n : undefined
+}
+
+/**
+ * Whether an EMI template's plan (total, months, start date and end) is fixed: once a second
+ * instalment is added, changing it would leave the added ones wrong. Description, payer and split
+ * can still change; they apply to the instalments added from then on.
+ */
+export function emiLocked(existing?: Expense, all?: Expense[]): boolean {
+  if (!existing?.emi || existing.recurringFrom) return false
+  return emiInstalments(existing, all ?? []).length > 1
+}
+
+/** "₹5,000 a month · 12 instalments · last on 5 Nov 2027", with the paise note when the total doesn't divide evenly. */
+export function emiSummary(d: Draft, currency: string): string | undefined {
+  const months = emiMonths(d)
+  if (d.repeat !== 'emi' || !validAmount(d) || !months || d.amount < months) return undefined
+  const base = emiInstalment(d.amount, months, months)
+  const extra = d.amount % months
+  const line = `${formatMoney(base, currency)} a month · ${months} instalments · last on ${formatDate(emiUntil(d.date, months), 'dayYear')}`
+  return extra ? `${line} · first ${extra} are ${formatMoney(base + 1, currency)}` : line
 }
 
 /** Everything that stops a save, keyed by the field to point at. Empty when the draft is good. */
@@ -538,7 +585,15 @@ export function validate(d: Draft, ctx: DraftCtx): Errors {
   const errors: Errors = {}
   if (!validAmount(d)) errors.amount = 'Enter an amount'
   if (!descriptionOf(d)) errors.description = 'Add a description'
-  if (d.repeat !== 'never' && d.until && d.until < d.date) errors.until = 'The repeat end date is before the expense date'
+  const emi = d.repeat === 'emi'
+  if (!emi && d.repeat !== 'never' && d.until && d.until < d.date) errors.until = 'The repeat end date is before the expense date'
+  if (emi) {
+    const months = emiMonths(d)
+    if (!months) errors.months = `Between ${EMI_MIN_MONTHS} and ${EMI_MAX_MONTHS} months`
+    if (d.date > (ctx.today ?? todayISO())) errors.date = 'An EMI starts today or earlier'
+    if (d.cur !== ctx.group.currency) errors.cur = EMI_CURRENCY
+    else if (months && validAmount(d) && d.amount < months) errors.amount = 'Too small to split into that many months'
+  }
   if (!validAmount(d)) return errors
   const paidBy = selectPaidBy(d, ctx.me, ctx.personal)
   const paidSum = sumOf(paidBy)
@@ -548,7 +603,7 @@ export function validate(d: Draft, ctx: DraftCtx): Errors {
   if (sp.error || !sp.splits) errors.split = sp.error ?? 'Check the split'
   else if (sumOf(sp.splits) !== d.amount) errors.split = 'The split doesn’t add up to the total'
   const foreign = d.cur !== ctx.group.currency
-  if (foreign) {
+  if (foreign && !emi) {
     if (!d.fx) errors.fx = `Enter the ${d.cur} → ${ctx.group.currency} exchange rate`
     else if (sp.splits && !errors.payers && !convertExpense({ amount: d.amount, paidBy, splits: sp.splits }, d.cur, ctx.group.currency, d.fx.rate)) {
       errors.fx = `That’s less than the smallest ${ctx.group.currency} amount`
@@ -559,11 +614,14 @@ export function validate(d: Draft, ctx: DraftCtx): Errors {
 
 export interface SaveCtx extends DraftCtx {
   existing?: Expense
+  /** the group's expenses, so an EMI template's plan stays fixed once a second instalment exists (emiLocked) */
+  all?: Expense[]
   /** the signed-in user's uid */
   userUid: string
   now: number
-  today?: string
 }
+
+const EMI_CURRENCY = 'An EMI is in the group’s currency'
 
 /**
  * The expense to store. Converts a foreign-currency draft to the group currency once, here
@@ -581,14 +639,20 @@ export function toExpense(d: Draft, ctx: SaveCtx): { expense: Expense; remember:
   const received = d.received && !personal
   let money = received ? { amount: d.amount, paidBy: sp.splits, splits: paidBy } : { amount: d.amount, paidBy, splits: sp.splits }
   let original: OriginalAmount | undefined
-  if (d.cur !== group.currency) {
+  const isOccurrence = !!existing?.recurringFrom
+  // An EMI template: the form's money is the plan's total; what's stored is instalment 1 of it.
+  const plan = d.repeat === 'emi' && !isOccurrence ? emiPlan(d, ctx) : undefined
+  if (plan) {
+    if (d.cur !== group.currency) throw new Error(EMI_CURRENCY)
+    const amount = emiInstalment(plan.emi.total, plan.emi.months, 1)
+    money = { amount, paidBy: reallocate(money.paidBy, amount), splits: reallocate(money.splits, amount) }
+  } else if (d.cur !== group.currency) {
     if (!d.fx) throw new Error(`Enter the ${d.cur} → ${group.currency} exchange rate`)
     const c = convertExpense(money, d.cur, group.currency, d.fx.rate)
     if (!c) throw new Error(`That’s less than the smallest ${group.currency} amount`)
     money = c
     original = { currency: d.cur, amount: d.amount, rate: d.fx.rate, rateDate: d.fx.date, source: d.fx.source }
   }
-  const isOccurrence = !!existing?.recurringFrom
   const splitInput = personal ? { selected: [me] } : toSplitInput(d.split, d.splitType)
   const expense: Expense = {
     id: existing?.id ?? uid('e_'),
@@ -602,7 +666,7 @@ export function toExpense(d: Draft, ctx: SaveCtx): { expense: Expense; remember:
     // A private group has no drawn icons (they can't be sealed; the rules refuse them).
     iconSvg: group.vault ? undefined : (cleanSvg(d.iconSvg) ?? undefined),
     iconImage: group.vault ? undefined : (cleanIconImage(d.iconImage) ?? undefined),
-    date: d.date,
+    date: plan?.date ?? d.date,
     notes: d.notes.trim() || undefined,
     paidBy: money.paidBy,
     splits: money.splits,
@@ -611,8 +675,10 @@ export function toExpense(d: Draft, ctx: SaveCtx): { expense: Expense; remember:
     receiptUrl: existing?.receiptUrl,
     receiptPath: existing?.receiptPath,
     photos: existing?.photos,
-    recurrence: isOccurrence ? undefined : buildRecurrence(d.repeat, d.date, d.until, existing, ctx.today),
+    recurrence: isOccurrence ? undefined : plan ? plan.recurrence : buildRecurrence(d.repeat, d.date, d.until, existing, ctx.today),
     recurringFrom: existing?.recurringFrom,
+    // A copy (an instalment or the pay-off) keeps its place in the plan exactly; the rules refuse any change to it.
+    emi: isOccurrence ? existing?.emi : plan?.emi,
     original,
     importedFrom: existing?.importedFrom,
     kind: received ? 'received' : undefined,
@@ -625,18 +691,40 @@ export function toExpense(d: Draft, ctx: SaveCtx): { expense: Expense; remember:
 }
 
 /**
+ * An EMI template's plan as it will be stored. Locked (a second instalment exists) keeps the stored
+ * total, months, date and schedule whatever the draft says. Otherwise the schedule restarts from
+ * the start date when it moved (nothing after instalment 1 exists yet, so catch-up adds the
+ * back-dated instalments), and a stopped or finished plan isn't restarted by an edit.
+ */
+function emiPlan(d: Draft & { amount: Cents }, ctx: SaveCtx): { emi: Expense['emi'] & {}; date: string; recurrence?: Recurrence } {
+  const { existing } = ctx
+  if (existing?.emi && emiLocked(existing, ctx.all)) {
+    return { emi: { total: existing.emi.total, months: existing.emi.months, n: 1 }, date: existing.date, recurrence: existing.recurrence }
+  }
+  const months = emiMonths(d)
+  if (!months) throw new Error(`Between ${EMI_MIN_MONTHS} and ${EMI_MAX_MONTHS} months`)
+  const emi = { total: d.amount, months, n: 1 }
+  const prev = existing?.recurrence
+  if (existing?.emi && !prev) return { emi, date: d.date }
+  const nextDate = existing?.emi && prev && existing.date === d.date ? prev.nextDate : firstNextDate(d.date, 'monthly')
+  return { emi, date: d.date, recurrence: { freq: 'monthly', nextDate, until: emiUntil(d.date, months) } }
+}
+
+/**
  * New templates start right after their date (so a back-dated monthly bill catches up).
  * When an existing template's schedule changes, start after today instead so already
  * generated copies aren't recreated on different dates.
  */
-export function buildRecurrence(repeat: RecurrenceFreq | 'never', date: string, until: string, existing?: Expense, today = todayISO()): Recurrence | undefined {
+export function buildRecurrence(repeat: Repeat, date: string, until: string, existing?: Expense, today = todayISO()): Recurrence | undefined {
   if (repeat === 'never') return undefined
+  // An EMI is monthly (its own end comes from emiPlan when it's saved).
+  const freq = repeat === 'emi' ? 'monthly' : repeat
   const prev = existing?.recurrence
   let nextDate: string
-  if (prev && prev.freq === repeat && existing.date === date) nextDate = prev.nextDate
-  else if (existing) nextDate = nextAfter(date, repeat, today)
-  else nextDate = firstNextDate(date, repeat)
-  return { freq: repeat, nextDate, until: until || undefined }
+  if (prev && prev.freq === freq && existing.date === date) nextDate = prev.nextDate
+  else if (existing) nextDate = nextAfter(date, freq, today)
+  else nextDate = firstNextDate(date, freq)
+  return { freq, nextDate, until: until || undefined }
 }
 
 // ---- Summaries (the collapsed "You paid" / "Split equally · 4 people" rows) -------------------
@@ -792,6 +880,7 @@ export function hydrateDraft(stored: Partial<Draft>, base: Draft, order: MemberI
   if (typeof d.amount !== 'number' || !Number.isFinite(d.amount)) d.amount = undefined
   if (!(d.splitType in SPLIT_TYPE_LABEL)) d.splitType = base.splitType
   if (!REPEAT_OPTIONS.includes(d.repeat)) d.repeat = 'never'
+  if (typeof d.months !== 'string') d.months = ''
   if (!(d.category in CATEGORIES)) d.category = base.category
   if (!isIcon(d.icon)) delete d.icon
   if (!isIcon(d.autoIcon)) delete d.autoIcon

@@ -32,8 +32,13 @@ import {
   toExpense,
   toSplitInput,
   validate,
+  emiLocked,
+  emiSummary,
+  REPEAT_LABEL,
+  REPEAT_OPTIONS,
   type Draft,
 } from './expense-draft'
+import { emiUntil } from './emi'
 
 const group: Group = {
   id: 'g1',
@@ -834,5 +839,162 @@ describe('money received', () => {
     const base = seed()
     expect(hydrateDraft({ received: 'yes' as unknown as boolean }, base, order, 'me').received).toBe(false)
     expect(hydrateDraft({ received: true }, base, order, 'me').received).toBe(true)
+  })
+})
+
+describe('EMI', () => {
+  const two = { ...save, order: ['me', 'p'] }
+  const emiDraft = (extra: Partial<Draft> = {}): Draft => ({
+    ...seed(),
+    description: 'Phone',
+    amount: 6000000,
+    repeat: 'emi',
+    months: '12',
+    split: { ...seed().split, selected: ['me', 'p'] },
+    ...extra,
+  })
+
+  it('offers EMI between Monthly and Yearly', () => {
+    expect(REPEAT_OPTIONS).toEqual(['never', 'weekly', 'fortnightly', 'monthly', 'emi', 'yearly'])
+    expect(REPEAT_LABEL.emi).toBe('EMI')
+    expect(seed().months).toBe('')
+    expect(reduce(seed(), { type: 'months', months: '6' }).months).toBe('6')
+  })
+
+  it('accepts a good plan', () => {
+    expect(validate(emiDraft(), { ...two, today: '2026-10-08' })).toEqual({})
+  })
+
+  it('rejects months outside 2 to 60', () => {
+    for (const months of ['1', '61', '', '2.5', 'x'])
+      expect(validate(emiDraft({ months }), { ...two, today: '2026-10-08' }).months).toBe('Between 2 and 60 months')
+    expect(validate(emiDraft({ months: '2' }), { ...two, today: '2026-10-08' }).months).toBeUndefined()
+    expect(validate(emiDraft({ months: '60' }), { ...two, today: '2026-10-08' }).months).toBeUndefined()
+  })
+
+  it('rejects a future start date', () => {
+    expect(validate(emiDraft({ date: '2026-10-09' }), { ...two, today: '2026-10-08' }).date).toBe('An EMI starts today or earlier')
+    expect(validate(emiDraft({ date: '2026-07-08' }), { ...two, today: '2026-10-08' }).date).toBeUndefined()
+  })
+
+  it('rejects total below months', () => {
+    expect(validate(emiDraft({ amount: 11 }), { ...two, today: '2026-10-08' }).amount).toBe('Too small to split into that many months')
+    expect(validate(emiDraft({ amount: 12 }), { ...two, today: '2026-10-08' }).amount).toBeUndefined()
+  })
+
+  it('is in the group currency', () => {
+    expect(validate(emiDraft({ cur: 'USD', fx: { rate: 83, date: '2026-10-08', source: 'manual' } }), { ...two, today: '2026-10-08' }).cur).toBe(
+      'An EMI is in the group’s currency',
+    )
+    expect(() => toExpense(emiDraft({ cur: 'USD', fx: { rate: 83, date: '2026-10-08', source: 'manual' } }), two)).toThrow(/group’s currency/)
+  })
+
+  it('ignores the repeat end date', () => {
+    expect(validate(emiDraft({ until: '2020-01-01' }), { ...two, today: '2026-10-08' }).until).toBeUndefined()
+  })
+
+  it('saves instalment 1 of the total, with the plan and its end', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    expect(e.amount).toBe(500000)
+    expect(Object.values(e.splits).reduce((a, b) => a + b, 0)).toBe(500000)
+    expect(e.splits).toEqual({ me: 250000, p: 250000 })
+    expect(e.paidBy).toEqual({ me: 500000 })
+    expect(e.emi).toEqual({ total: 6000000, months: 12, n: 1 })
+    expect(e.recurrence).toEqual({ freq: 'monthly', nextDate: '2026-11-08', until: emiUntil('2026-10-08', 12) })
+    expect(e.original).toBeUndefined()
+    expect(e.splitInput).toEqual({ selected: ['me', 'p'] })
+  })
+
+  it('keeps an exact split in total units and gives the first instalment the extra paise', () => {
+    const d = emiDraft({ amount: 6000004, splitType: 'exact', split: { ...seed().split, exact: { me: 4000004, p: 2000000 } } })
+    const { expense: e } = toExpense(d, two)
+    expect(e.amount).toBe(500001)
+    expect(Object.values(e.splits).reduce((a, b) => a + b, 0)).toBe(500001)
+    expect(e.splitInput).toEqual({ exact: { me: 4000004, p: 2000000 } })
+    expect(e.amount * 12).toBeLessThanOrEqual(6000004 + 12)
+  })
+
+  it('seeds the form from the template with the total and months', () => {
+    const { expense: e } = toExpense(emiDraft({ payer: 'p', multiPay: false }), two)
+    const d = seed({ existing: e })
+    expect(d).toMatchObject({ amount: 6000000, repeat: 'emi', months: '12', payer: 'p', until: '' })
+    expect(validate(d, { ...two, today: '2026-10-08' })).toEqual({})
+  })
+
+  it('seeds several payers in total units', () => {
+    const d = emiDraft({ multiPay: true, payers: { me: 4000000, p: 2000000 } })
+    const { expense: e } = toExpense(d, two)
+    expect(e.paidBy).toEqual({ me: 333333, p: 166667 })
+    const back = seed({ existing: e })
+    expect(back.multiPay).toBe(true)
+    // Scaled back up from the instalment, so close to what was typed and always adding up to the total.
+    expect(Object.values(back.payers).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBe(6000000)
+    expect(validate(back, { ...two, today: '2026-10-08' })).toEqual({})
+  })
+
+  it('keeps the schedule on an edit that leaves the date alone', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    const existing = { ...e, recurrence: { ...e.recurrence!, nextDate: '2026-11-08' } }
+    const { expense: again } = toExpense({ ...seed({ existing }), description: 'New phone' }, { ...two, existing })
+    expect(again.recurrence).toEqual(existing.recurrence)
+    expect(again.emi).toEqual(e.emi)
+    expect(again.id).toBe(e.id)
+  })
+
+  it('restarts a moved plan from its new date while only instalment 1 exists', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    const { expense: moved } = toExpense({ ...seed({ existing: e }), date: '2026-08-08', months: '6' }, { ...two, existing: e, all: [e] })
+    expect(moved.recurrence).toEqual({ freq: 'monthly', nextDate: '2026-09-08', until: emiUntil('2026-08-08', 6) })
+    expect(moved.emi).toEqual({ total: 6000000, months: 6, n: 1 })
+    expect(moved.amount).toBe(1000000)
+  })
+
+  it('locks the plan once a second instalment exists', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    const copy = { ...e, id: `${e.id}_2026-11-08`, recurringFrom: e.id, date: '2026-11-08', emi: { ...e.emi!, n: 2 } }
+    expect(emiLocked(e, [e])).toBe(false)
+    expect(emiLocked(e, [e, copy])).toBe(true)
+    expect(emiLocked(e, [e, { ...copy, deletedAt: 1 }])).toBe(false)
+    expect(emiLocked(copy, [e, copy])).toBe(false)
+    expect(emiLocked(undefined, [])).toBe(false)
+    const d = { ...seed({ existing: e }), amount: 9000000, months: '24', date: '2026-09-01', description: 'Laptop' }
+    const { expense: kept } = toExpense(d, { ...two, existing: e, all: [e, copy] })
+    expect(kept).toMatchObject({ description: 'Laptop', date: e.date, amount: 500000, emi: e.emi, recurrence: e.recurrence })
+  })
+
+  it('carries the plan through an edit of one instalment', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    const copy: Expense = { ...e, id: `${e.id}_2026-11-08`, recurringFrom: e.id, recurrence: undefined, date: '2026-11-08', emi: { ...e.emi!, n: 2 } }
+    const d = seed({ existing: copy })
+    expect(d).toMatchObject({ repeat: 'never', amount: 500000 })
+    const { expense: out } = toExpense({ ...d, notes: 'late' }, { ...two, existing: copy })
+    expect(out).toMatchObject({ emi: copy.emi, recurringFrom: e.id, amount: 500000 })
+    expect(out.recurrence).toBeUndefined()
+  })
+
+  it('does not restart a plan that was stopped', () => {
+    const { expense: e } = toExpense(emiDraft(), two)
+    const stopped = { ...e, recurrence: undefined }
+    const d = seed({ existing: stopped })
+    expect(d.repeat).toBe('emi')
+    const { expense: out } = toExpense({ ...d, notes: 'x' }, { ...two, existing: stopped })
+    expect(out.recurrence).toBeUndefined()
+    expect(out.emi).toEqual(e.emi)
+  })
+
+  it('restores months from a stored draft', () => {
+    const base = seed()
+    expect(hydrateDraft({ repeat: 'emi', months: '12' }, base, order, 'me')).toMatchObject({ repeat: 'emi', months: '12' })
+    expect(hydrateDraft({ repeat: 'emi', months: 12 as unknown as string }, base, order, 'me').months).toBe('')
+  })
+
+  it('sums up the plan', () => {
+    expect(emiSummary(emiDraft({ date: '2026-11-05' }), 'INR')).toBe('₹5,000.00 a month · 12 instalments · last on 5 Oct 2027')
+    expect(emiSummary(emiDraft({ amount: 6000004, date: '2026-11-05' }), 'INR')).toBe(
+      '₹5,000.00 a month · 12 instalments · last on 5 Oct 2027 · first 4 are ₹5,000.01',
+    )
+    expect(emiSummary(emiDraft({ months: '1' }), 'INR')).toBeUndefined()
+    expect(emiSummary(emiDraft({ amount: undefined }), 'INR')).toBeUndefined()
+    expect(emiSummary(emiDraft({ repeat: 'monthly' }), 'INR')).toBeUndefined()
   })
 })

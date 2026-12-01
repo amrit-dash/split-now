@@ -88,7 +88,7 @@ import { useFxRate } from './useFxRate'
 type SheetKind = 'group' | 'category' | 'icon' | 'payer' | 'currency' | 'split' | null
 
 /** Where to send the eye when a save is refused; the first problem in this order gets focus. */
-const ERROR_ORDER: ErrorKey[] = ['amount', 'description', 'payers', 'split', 'fx', 'until']
+const ERROR_ORDER: ErrorKey[] = ['amount', 'cur', 'description', 'date', 'payers', 'split', 'fx', 'until', 'months']
 const ERROR_TARGET: Record<ErrorKey, string> = {
   amount: 'expense-amount',
   description: 'expense-description',
@@ -96,6 +96,10 @@ const ERROR_TARGET: Record<ErrorKey, string> = {
   split: 'split-card',
   fx: 'fx-line',
   until: 'repeat-until',
+  // EMI (src/lib/expense-draft.ts); the form's own fields for these arrive with the EMI form.
+  cur: 'expense-amount',
+  date: 'expense-amount',
+  months: 'expense-repeat',
 }
 
 /**

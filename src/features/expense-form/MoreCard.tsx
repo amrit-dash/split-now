@@ -3,7 +3,7 @@ import { Repeat, SlidersHorizontal } from 'lucide-react'
 import type { Expense, RecurrenceFreq } from '@/types'
 import { FREQ_LABEL } from '@/lib/recurrence'
 import { formatDate } from '@/lib/locale'
-import { buildRecurrence, REPEAT_OPTIONS, type Action, type Draft, type Errors } from '@/lib/expense-draft'
+import { buildRecurrence, REPEAT_LABEL, REPEAT_OPTIONS, type Action, type Draft, type Errors } from '@/lib/expense-draft'
 import { Collapsible } from '@/components/Collapsible'
 import { DateField } from '@/components/DateField'
 import { Select } from '@/components/Select'
@@ -14,7 +14,7 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
   const isOccurrence = !!existing?.recurringFrom
   const repeats = draft.repeat !== 'never'
   const summary = [
-    isOccurrence ? '' : repeats ? `Repeats ${FREQ_LABEL[draft.repeat as RecurrenceFreq].toLowerCase()}` : 'Doesn’t repeat',
+    isOccurrence ? '' : draft.repeat === 'emi' ? 'EMI' : repeats ? `Repeats ${FREQ_LABEL[draft.repeat as RecurrenceFreq].toLowerCase()}` : 'Doesn’t repeat',
     draft.notes.trim() ? 'Has notes' : 'No notes',
   ]
     .filter(Boolean)
@@ -48,7 +48,7 @@ export function MoreCard({ draft, dispatch, existing, errors }: { draft: Draft; 
                 aria-label="Repeat"
                 value={draft.repeat}
                 onChange={(v) => dispatch({ type: 'repeat', repeat: v })}
-                options={REPEAT_OPTIONS.map((f) => ({ value: f, label: f === 'never' ? 'Never' : FREQ_LABEL[f] }))}
+                options={REPEAT_OPTIONS.map((f) => ({ value: f, label: REPEAT_LABEL[f] }))}
               />
             </div>
             {repeats && (
