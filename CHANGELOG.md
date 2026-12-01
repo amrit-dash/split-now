@@ -7,7 +7,7 @@ Release (`.github/workflows/release.yml`). Fixes are x.y.Z, new features x.Y.0, 
 ## Unreleased
 
 - EMI: pay for something in equal monthly instalments. In Add expense, open More, pick EMI under Repeat, and enter the Total (interest and fees included) and the Months; each instalment is added on the same day every month when anyone opens the app, a past start date adds the months already due, Pay off the rest now ends it early with one last instalment, and anyone asked for their OK sees the whole plan's total. Before, an EMI meant a monthly repeat with an end date you worked out yourself, and a total that didn't divide evenly never added up.
-- Help: How EMIs work, a new picture in How it works, second after What Split Now does. A ₹60,000 phone is a chocolate bar of 12 squares: each month one snaps off and is shared between the friends, only what has snapped counts, and Pay off the rest now snaps the rest at once. Pay for something in EMIs now walks through EMI at the top of Add expense instead of More and Repeat.
+- Help: How EMIs work, a new picture in How it works, second after What Split Now does. A ₹60,000 phone on EMI is a battery of 12 bars: each month the friends chip in and one bar charges, only charged bars count in balances, and Pay off the rest now fills the rest in one go. Pay for something in EMIs now walks through EMI at the top of Add expense instead of More and Repeat.
 
 ## 9.9.0 — October 2026
 

@@ -343,71 +343,42 @@
 }
 
 /*
- * How EMIs work: a chocolate bar that snaps one square a month (Story.tsx `Chocolate`). A square
- * strains on its lines first, a few small turns of tension, then snaps up and off; it ends on its
- * own style (lifted, and gone), so the still picture has the gap where it was. --lift and --tilt set
- * how far it jumps.
+ * How EMIs work: a phone charging one bar a month (Story.tsx `Charge`). Each ends on the element's
+ * own style, so the still picture is the finished frame.
  */
-@keyframes emi-snap {
-  0% {
-    opacity: 1;
-    transform: none;
-    animation-timing-function: ease-in-out;
-  }
-  12% {
-    transform: rotate(-2.4deg) translateY(-1px);
-    animation-timing-function: ease-in-out;
-  }
-  24% {
-    transform: rotate(2deg);
-    animation-timing-function: ease-in-out;
-  }
-  36% {
-    transform: rotate(-1.2deg);
-    animation-timing-function: ease-in-out;
-  }
-  50% {
-    opacity: 1;
-    transform: rotate(0.4deg);
-    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
-  }
-  80%,
-  99.9% {
-    opacity: 1;
-    transform: translateY(var(--lift, -18px)) rotate(var(--tilt, -7deg)) scale(1.05);
-  }
-}
 
-/* The crack: a short light along the snapped line. */
-@keyframes emi-flash {
+/* The fast-charge bolt on Pay off the rest now: it flashes in, holds while the bars fill, and fades. */
+@keyframes charge-bolt {
   0% {
     opacity: 0;
+    transform: scale(0.7);
   }
-  25% {
-    opacity: 0.95;
+  18% {
+    opacity: 1;
+    transform: scale(1.08);
   }
-}
-
-/* A piece landing in front of its friend: a small squash and a settle, from the bottom edge. */
-@keyframes emi-land {
-  35% {
-    transform: scale(1.14, 0.84);
-  }
-  65% {
-    transform: scale(0.96, 1.05);
+  30%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
 /* Pay off the rest now being pressed: a short dip and back. */
-@keyframes emi-press {
+@keyframes charge-press {
   45% {
-    transform: scale(0.9);
+    transform: scale(0.92);
   }
 }
 
-/* The paid-off piles give a small hop. */
-@keyframes emi-hop {
-  40% {
-    transform: translateY(-7px);
+/* A soft glow round the phone as a bar charges, and once it is full. */
+@keyframes charge-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
