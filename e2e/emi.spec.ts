@@ -50,9 +50,11 @@ test('add an EMI, see instalment 1 in the group, pay off the rest and see it end
   await page.getByTestId('expense-save').click()
 
   await expect(page).toHaveURL(/\/groups\/g_goa$/)
+  // The new expense's own row, found by its description and waited for as one locator (the list
+  // may still be settling): exactly one Laptop row, and it carries the chip.
   const row = page.getByTestId('expense-row').filter({ hasText: 'Laptop' })
-  await expect(row).toBeVisible({ timeout: 15_000 })
-  await expect(row).toContainText('EMI 1/12')
+  await expect(row.filter({ hasText: 'EMI 1/12' })).toBeVisible({ timeout: 15_000 })
+  await expect(row).toHaveCount(1)
 
   await row.click()
   const card = page.getByTestId('emi-card')
