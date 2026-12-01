@@ -12,7 +12,7 @@ import type { ParsedReceipt } from './ocr-parse'
 import { suggestCategory, type MerchantMemory } from './merchants'
 import type { QuickPrefill } from './nl-expense'
 import { sanitizeSplit, type LastSplit, type Suggestion } from './recents'
-import { FREQ_LABEL, firstNextDate, nextAfter } from './recurrence'
+import { dueOccurrences, FREQ_LABEL, firstNextDate, nextAfter } from './recurrence'
 import { groupLabels } from './shortNames'
 import { todayISO, uid } from './id'
 import { titleCase } from './text'
@@ -375,7 +375,8 @@ export function reduce(d: Draft, a: Action): Draft {
       return { ...d, ...(isIcon(a.icon) ? { autoIcon: a.icon } : {}), category }
     }
     case 'received':
-      return { ...d, received: a.on }
+      // Money received is never an EMI (Repeat stops offering it), so a picked EMI goes back to Never.
+      return { ...d, received: a.on, repeat: a.on && d.repeat === 'emi' ? 'never' : d.repeat }
     case 'currency': {
       if (a.cur === d.cur) return d
       const f = (v: Cents) => rescaleMinor(v, d.cur, a.cur)
@@ -606,6 +607,52 @@ export function emiSummary(d: Draft, currency: string): string | undefined {
   const extra = d.amount % months
   const line = `${formatMoney(base, currency)} a month · ${months} instalments · last on ${formatDate(emiUntil(d.date, months), 'dayYear')}`
   return extra ? `${line} · first ${extra} are ${formatMoney(base + 1, currency)}` : line
+}
+
+/**
+ * Repeat's choices on this form. EMI is offered while the feature is on (or the expense already is
+ * one), never for money received, and not for a repeat that already has copies. A draft that is
+ * already an EMI keeps the choice so the picker always shows what's set; validate says what's wrong.
+ */
+export function repeatOptions(a: { emiOn: boolean; draft: Pick<Draft, 'repeat' | 'received'>; existing?: Expense; all?: Expense[] }): Repeat[] {
+  if (a.draft.repeat === 'emi') return REPEAT_OPTIONS
+  const emi = (a.emiOn || !!a.existing?.emi) && !a.draft.received && !repeatHasCopies(a.existing, a.all)
+  return emi ? REPEAT_OPTIONS : REPEAT_OPTIONS.filter((r) => r !== 'emi')
+}
+
+/**
+ * An EMI template whose plan the form shows read-only (Repeat, Total, Months): a second instalment
+ * exists, or the plan was stopped or has finished.
+ */
+export function emiReadOnly(existing?: Expense, all?: Expense[]): boolean {
+  if (!existing?.emi || existing.recurringFrom) return false
+  return !existing.recurrence || emiLocked(existing, all)
+}
+
+/**
+ * How many instalments a back-dated EMI adds the moment it's saved, the first one included; 0 when
+ * it's just the first (a plan starting today, or an edit that keeps the stored start date and schedule).
+ */
+export function emiAddedNow(d: Pick<Draft, 'repeat' | 'date' | 'months'>, existing?: Expense, today = todayISO()): number {
+  const months = emiMonths(d)
+  if (d.repeat !== 'emi' || !months || d.date > today) return 0
+  if (existing?.emi && existing.date === d.date) return 0
+  const due = dueOccurrences(
+    { date: d.date, recurrence: { freq: 'monthly', nextDate: firstNextDate(d.date, 'monthly'), until: emiUntil(d.date, months) } },
+    today,
+  )
+  const n = 1 + due.dates.length
+  return n > 1 ? n : 0
+}
+
+/** The folded More card's repeat part: "EMI · 12 months", "Repeats monthly", "Doesn’t repeat"; nothing for a copy. */
+export function repeatSummary(d: Pick<Draft, 'repeat' | 'months'>, isOccurrence: boolean): string {
+  if (isOccurrence) return ''
+  if (d.repeat === 'emi') {
+    const months = emiMonths(d)
+    return months ? `EMI · ${months} months` : 'EMI'
+  }
+  return d.repeat === 'never' ? 'Doesn’t repeat' : `Repeats ${FREQ_LABEL[d.repeat].toLowerCase()}`
 }
 
 /** Everything that stops a save, keyed by the field to point at. Empty when the draft is good. */

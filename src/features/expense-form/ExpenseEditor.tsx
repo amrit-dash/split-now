@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Check, Copy, X } from 'lucide-react'
 import { repo } from '@/data'
 import { useMe } from '@/hooks/auth'
-import { memberOrder, myMemberId } from '@/hooks/data'
+import { memberOrder, myMemberId, useAllExpenses } from '@/hooks/data'
 import { useFlag } from '@/hooks/useAppConfig'
 import { useMerchantMemory } from '@/hooks/useMerchants'
 import {
@@ -60,7 +60,9 @@ import {
   draftAutoEmoji,
   draftEmoji,
   draftIconFields,
+  emiReadOnly,
   needsAutoPick,
+  repeatOptions,
 } from '@/lib/expense-draft'
 import { GroupIcon } from '@/components/GroupIcon'
 import { IconFace } from '@/components/IconFace'
@@ -96,10 +98,10 @@ const ERROR_TARGET: Record<ErrorKey, string> = {
   split: 'split-card',
   fx: 'fx-line',
   until: 'repeat-until',
-  // EMI (src/lib/expense-draft.ts); the form's own fields for these arrive with the EMI form.
-  cur: 'expense-amount',
-  date: 'expense-amount',
-  months: 'expense-repeat',
+  // EMI (src/lib/expense-draft.ts): Months and Repeat sit in the More card, the date and currency by the amount.
+  cur: 'expense-currency',
+  date: 'expense-date',
+  months: 'emi-months',
   repeat: 'expense-repeat',
 }
 
@@ -174,6 +176,10 @@ export function ExpenseEditor({
   const dupOn = useFlag('duplicates')
   // Money received (shared/received.ts): offered for a new entry while the flag is on; an existing one keeps its switch.
   const receivedOn = useFlag('moneyReceived')
+  // EMI: offered in Repeat while the flag is on. The group's expenses, trashed ones included, say
+  // whether a plan already has a second instalment (then it's fixed) or a repeat has copies.
+  const emiOn = useFlag('emi')
+  const allExpenses = useAllExpenses(group.id) ?? undefined
   const seedArgs = (g: Group, o: MemberId[], m: MemberId): SeedArgs => ({
     group: g,
     order: o,
@@ -421,7 +427,9 @@ export function ExpenseEditor({
     setSheet('split')
   }
 
-  const ctx = { group, order, me, personal }
+  // `existing` and `all` let validate and toExpense keep an EMI's fixed plan; while the expenses load, a plan counts as fixed.
+  const ctx = { group, order, me, personal, existing, all: allExpenses }
+  const planFixed = emiReadOnly(existing, allExpenses) && draft.repeat === 'emi'
   const preview = useMemo(() => selectSplits(draft, order, me, personal), [draft, order, me, personal])
   const errors = submitted ? validate(draft, ctx) : {}
 
@@ -442,7 +450,7 @@ export function ExpenseEditor({
     }
     setBusy(true)
     try {
-      const { expense: e, remember } = toExpense(draft, { ...ctx, existing, userUid: user.uid, now: Date.now() })
+      const { expense: e, remember } = toExpense(draft, { ...ctx, userUid: user.uid, now: Date.now() })
       await repo.saveExpense(e, { isNew: !existing, ...(openItem && !existing ? { claim: openItem.id } : {}) })
       // A category chosen by hand that differs from what would have been suggested teaches the merchant memory.
       // Never for a private group: the memory is stored as plain text.
@@ -638,6 +646,7 @@ export function ExpenseEditor({
         onOpenPhoto={setViewing}
         scannedItems={scanned?.parsed.items.length ?? 0}
         onAssignItems={assignItems}
+        emi={{ on: draft.repeat === 'emi', fixed: planFixed }}
         onSplitAtTable={splitAtTable}
       />
       <input
@@ -740,7 +749,15 @@ export function ExpenseEditor({
         </>
       )}
 
-      <MoreCard draft={draft} dispatch={dispatch} existing={existing} errors={errors} />
+      <MoreCard
+        draft={draft}
+        dispatch={dispatch}
+        existing={existing}
+        errors={errors}
+        options={repeatOptions({ emiOn, draft, existing, all: allExpenses })}
+        planFixed={planFixed}
+        currency={group.currency}
+      />
 
       {/* Open items are a niche path: the Minimal look leaves the offer out. */}
       {openItemsOn && !existing && !capture && !openItem && !personal && (

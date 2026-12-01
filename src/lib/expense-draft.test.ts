@@ -34,6 +34,10 @@ import {
   validate,
   emiLocked,
   emiSummary,
+  emiAddedNow,
+  emiReadOnly,
+  repeatOptions,
+  repeatSummary,
   REPEAT_LABEL,
   REPEAT_OPTIONS,
   type Draft,
@@ -1062,5 +1066,66 @@ describe('EMI', () => {
     expect(emiSummary(emiDraft({ months: '1' }), 'INR')).toBeUndefined()
     expect(emiSummary(emiDraft({ amount: undefined }), 'INR')).toBeUndefined()
     expect(emiSummary(emiDraft({ repeat: 'monthly' }), 'INR')).toBeUndefined()
+  })
+
+  it('offers EMI only where it can be one', () => {
+    const noEmi = REPEAT_OPTIONS.filter((r) => r !== 'emi')
+    const plain = { repeat: 'never' as const, received: false }
+    expect(repeatOptions({ emiOn: true, draft: plain })).toEqual(REPEAT_OPTIONS)
+    expect(repeatOptions({ emiOn: false, draft: plain })).toEqual(noEmi)
+    expect(repeatOptions({ emiOn: true, draft: { ...plain, received: true } })).toEqual(noEmi)
+    // Switched off by an admin: an expense that already is an EMI keeps the choice.
+    const tpl = expense({ emi: { total: 240000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2026-11-01' } })
+    expect(repeatOptions({ emiOn: false, draft: plain, existing: tpl, all: [tpl] })).toEqual(REPEAT_OPTIONS)
+    // A repeat with copies (or one whose copies aren't known yet) can't become an EMI.
+    const rep = expense({ recurrence: { freq: 'monthly', nextDate: '2026-12-01' } })
+    const copy = expense({ id: 'e1_2026-11-01', recurringFrom: 'e1', date: '2026-11-01' })
+    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep, all: [rep, copy] })).toEqual(noEmi)
+    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep })).toEqual(noEmi)
+    expect(repeatOptions({ emiOn: true, draft: plain, existing: rep, all: [rep] })).toEqual(REPEAT_OPTIONS)
+    // A draft already on EMI keeps showing it.
+    expect(repeatOptions({ emiOn: false, draft: { repeat: 'emi', received: false } })).toEqual(REPEAT_OPTIONS)
+  })
+
+  it('drops EMI when it turns into money received', () => {
+    expect(reduce(emiDraft(), { type: 'received', on: true })).toMatchObject({ received: true, repeat: 'never' })
+    expect(reduce(seed({}), { type: 'received', on: true }).repeat).toBe('never')
+    const monthly = reduce(seed(), { type: 'repeat', repeat: 'monthly' })
+    expect(reduce(monthly, { type: 'received', on: true }).repeat).toBe('monthly')
+  })
+
+  it('shows a plan read-only once it is fixed, stopped or finished', () => {
+    const running = expense({ emi: { total: 240000, months: 2, n: 1 }, recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2026-11-01' } })
+    const copy = expense({ id: 'e1_2026-11-01', recurringFrom: 'e1', date: '2026-11-01', emi: { total: 240000, months: 2, n: 2 } })
+    expect(emiReadOnly(running, [running])).toBe(false)
+    expect(emiReadOnly(running, [running, copy])).toBe(true)
+    expect(emiReadOnly(running)).toBe(true)
+    expect(emiReadOnly({ ...running, recurrence: undefined }, [running])).toBe(true)
+    expect(emiReadOnly(copy, [running, copy])).toBe(false)
+    expect(emiReadOnly(expense(), [])).toBe(false)
+    expect(emiReadOnly(undefined, [])).toBe(false)
+  })
+
+  it('counts the instalments a back-dated plan adds at once', () => {
+    expect(emiAddedNow(emiDraft({ date: '2026-08-08' }), undefined, '2026-10-08')).toBe(3)
+    expect(emiAddedNow(emiDraft({ date: '2026-08-09' }), undefined, '2026-10-08')).toBe(2)
+    expect(emiAddedNow(emiDraft({ date: '2026-10-08' }), undefined, '2026-10-08')).toBe(0)
+    expect(emiAddedNow(emiDraft({ date: '2026-10-09' }), undefined, '2026-10-08')).toBe(0)
+    // Never more than the plan's months.
+    expect(emiAddedNow(emiDraft({ date: '2024-01-01', months: '3' }), undefined, '2026-10-08')).toBe(3)
+    expect(emiAddedNow(emiDraft({ date: '2026-08-08', months: '' }), undefined, '2026-10-08')).toBe(0)
+    expect(emiAddedNow(emiDraft({ date: '2026-08-08', repeat: 'monthly' }), undefined, '2026-10-08')).toBe(0)
+    // Editing a plan that keeps its start date keeps its schedule; a new date starts it over.
+    const tpl = expense({ date: '2026-08-08', emi: { total: 6000000, months: 12, n: 1 } })
+    expect(emiAddedNow(emiDraft({ date: '2026-08-08' }), tpl, '2026-10-08')).toBe(0)
+    expect(emiAddedNow(emiDraft({ date: '2026-07-08' }), tpl, '2026-10-08')).toBe(4)
+  })
+
+  it('sums up Repeat when More is folded', () => {
+    expect(repeatSummary({ repeat: 'emi', months: '12' }, false)).toBe('EMI · 12 months')
+    expect(repeatSummary({ repeat: 'emi', months: '' }, false)).toBe('EMI')
+    expect(repeatSummary({ repeat: 'monthly', months: '' }, false)).toBe('Repeats monthly')
+    expect(repeatSummary({ repeat: 'never', months: '' }, false)).toBe('Doesn’t repeat')
+    expect(repeatSummary({ repeat: 'emi', months: '12' }, true)).toBe('')
   })
 })

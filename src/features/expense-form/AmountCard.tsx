@@ -19,6 +19,8 @@ import type { useFxRate } from './useFxRate'
 import { useEdgeFade } from '@/hooks/useEdgeFade'
 
 const ITEMS_OFFER_HINT: Hint = { full: 'Split it by who had what', tier: 'help' }
+// An EMI's amount is the whole plan; the line stops someone typing the price before interest.
+const EMI_TOTAL_HINT: Hint = { full: 'What you’ll pay in all, interest and fees included', tier: 'key' }
 
 /**
  * What, how much, when: category tile + description (with past-description chips), the big
@@ -51,6 +53,7 @@ export function AmountCard({
   scannedItems,
   onAssignItems,
   onSplitAtTable,
+  emi,
 }: {
   draft: Draft
   dispatch: (a: Action) => void
@@ -85,6 +88,8 @@ export function AmountCard({
   scannedItems: number
   onAssignItems: () => void
   onSplitAtTable: () => void
+  /** EMI picked in Repeat: the amount is the plan's Total; `fixed` when the plan can't change here */
+  emi: { on: boolean; fixed: boolean }
 }) {
   const fade = useEdgeFade()
   const today = todayISO()
@@ -172,11 +177,18 @@ export function AmountCard({
           </div>
         </Detail>
       )}
-      <div className="mt-4 flex items-baseline gap-3 border-t border-slate-100 pt-4 dark:border-white/5">
+      {emi.on && (
+        <label htmlFor="expense-amount" className="label mt-4 border-t border-slate-100 pt-4 dark:border-white/5">
+          Total
+        </label>
+      )}
+      <div className={`flex items-baseline gap-3 ${emi.on ? '' : 'mt-4 border-t border-slate-100 pt-4 dark:border-white/5'}`}>
         {/* The symbol itself is the currency button (opens the list); sized to sit with the amount. */}
         <button
           type="button"
+          id="expense-currency"
           onClick={onOpenCurrency}
+          disabled={emi.fixed}
           className={`min-h-11 min-w-11 shrink-0 rounded-xl pl-1 pr-0.5 font-extrabold leading-none tracking-tight transition active:scale-95 ${currencySymbol(draft.cur).length > 2 ? 'text-3xl' : 'text-5xl'} ${fx.foreign ? 'text-brand-600 dark:text-brand-300' : 'text-muted'}`}
           aria-label={`Currency: ${draft.cur}. Change`}
           aria-haspopup="dialog"
@@ -189,9 +201,10 @@ export function AmountCard({
           id="expense-amount"
           className="w-full min-w-0 rounded-lg bg-transparent text-5xl font-extrabold tabular-nums tracking-tight outline-none placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-brand-500 dark:placeholder:text-slate-500"
           placeholder={centsToInput(0, draft.cur)}
-          aria-label={`Amount in ${draft.cur}`}
+          aria-label={`${emi.on ? 'Total' : 'Amount'} in ${draft.cur}`}
           aria-invalid={errors.amount ? true : undefined}
           aria-describedby={errors.amount ? 'expense-amount-error' : undefined}
+          readOnly={emi.fixed}
           enterKeyHint="done"
           value={draft.amount}
           currency={draft.cur}
@@ -199,9 +212,15 @@ export function AmountCard({
           autoFocus={!existing}
         />
       </div>
+      {emi.on && !emi.fixed && <HintText hint={EMI_TOTAL_HINT} className="text-muted mt-1 text-xs" />}
       {errors.amount && (
         <p id="expense-amount-error" role="alert" className="neg mt-1 text-sm">
           {errors.amount}
+        </p>
+      )}
+      {errors.cur && (
+        <p role="alert" className="neg mt-1 text-sm">
+          {errors.cur}
         </p>
       )}
       {fx.foreign && (
@@ -221,6 +240,8 @@ export function AmountCard({
       <div className="mt-4 flex gap-1.5">
         {/* With Today or Yesterday picked, the box is just its calendar icon: the chip already says the date. */}
         <DateField
+          id="expense-date"
+          max={emi.on && !emi.fixed ? today : undefined}
           aria-label={quickDay(draft.date, today) ? `Date: ${quickDay(draft.date, today) === 'today' ? 'today' : 'yesterday'}. Pick another` : 'Date'}
           iconOnly={!!quickDay(draft.date, today)}
           className={`!w-auto shrink-0 !py-2 text-sm ${quickDay(draft.date, today) ? 'min-w-11 justify-center' : ''}`}
@@ -255,6 +276,11 @@ export function AmountCard({
           <span className="hidden @[3.75rem]:inline">Attach</span>
         </button>
       </div>
+      {errors.date && (
+        <p role="alert" className="neg mt-1 text-sm">
+          {errors.date}
+        </p>
+      )}
       {strip.length > 0 && (
         <div className="mt-3 rounded-2xl bg-slate-50 p-2 dark:bg-ink-800" data-testid="attached-photos">
           <ul className="flex flex-wrap gap-2.5">
