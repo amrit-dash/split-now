@@ -13,7 +13,7 @@ import { ChevronDown, Loader2, Paperclip } from 'lucide-react'
 import { CameraIcon, CopyIcon, EditIcon, ImageAddIcon, RepeatIcon, SendIcon, TrashIcon } from '@/components/icons'
 import { repo } from '@/data'
 import { useMe } from '@/hooks/auth'
-import { myMemberId, useAllExpenses, useComments, useGroup } from '@/hooks/data'
+import { memberOrder, myMemberId, useAllExpenses, useComments, useGroup } from '@/hooks/data'
 import type { Expense, ExpenseComment, Group } from '@/types'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcons, expenseEmoji, isIcon } from '@/lib/icons'
@@ -35,6 +35,7 @@ import { SwipeRow } from '@/components/SwipeRow'
 import { usePageTitle } from '@/lib/brand'
 import { HistoryCard, TrashedBanner, TrustBadges, TrustPanel, useUndoableDelete } from '@/components/Trust'
 import { labelOf, memberIdOfUid } from '@/lib/shortNames'
+import { expenseMemberIds } from '@/lib/members'
 import { handlersOf, isReceived, sharesOf } from '../../shared/received'
 import { useEdgeFade } from '@/hooks/useEdgeFade'
 
@@ -104,7 +105,8 @@ export default function ExpenseDetail() {
 
   const payOff = async () => {
     if (payingOff) return
-    const p = planPayOff(e, expenses, todayISO())
+    // The odd paisa by the group's member order, as catch-up and the form send it.
+    const p = planPayOff(e, expenses, todayISO(), undefined, memberOrder(group, expenseMemberIds(e)))
     if (!p) return
     setPayingOff(true)
     try {

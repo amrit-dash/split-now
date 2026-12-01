@@ -1,4 +1,4 @@
-import type { Cents, Expense, Group, SplitInput } from '@/types'
+import type { Cents, Expense, Group, MemberId, SplitInput } from '@/types'
 import { reallocate } from './fx'
 import { todayISO } from './id'
 import { formatEmiMoney } from './money'
@@ -131,24 +131,28 @@ export interface EmiPayOff {
  * rules refuse it then), already paid off, nothing left, or a pay-off the rules would refuse
  * (payOffFits: an instalment was edited down). Who creates it is the repo's job.
  */
-export function planPayOff(template: Expense, all: Expense[], today: string, now = Date.now()): EmiPayOff | null {
-  const p = payOffDraft(template, all, today, now)
+export function planPayOff(template: Expense, all: Expense[], today: string, now = Date.now(), order?: MemberId[]): EmiPayOff | null {
+  const p = payOffDraft(template, all, today, now, order)
   return p && payOffFits(p.payoff, template) ? p : null
 }
 
-/** planPayOff without the rules' bound: what the pay-off would be (for the card's reason, and the rules tests). */
-export function payOffDraft(template: Expense, all: Expense[], today: string, now = Date.now()): EmiPayOff | null {
+/**
+ * planPayOff without the rules' bound: what the pay-off would be (for the card's reason, and the
+ * rules tests). `order` is the group's member order, for the odd paisa (emiPart).
+ */
+export function payOffDraft(template: Expense, all: Expense[], today: string, now = Date.now(), order?: MemberId[]): EmiPayOff | null {
   const emi = template.emi
   if (!emi || template.recurringFrom || !template.recurrence) return null
   const progress0 = emiProgress(template, all)
   if (progress0.paidOff || progress0.left <= 0) return null
   const known = new Set(all.map((e) => e.id))
-  const occurrences = (planCatchUp(template, today, now)?.occurrences ?? []).filter((o) => !known.has(o.id))
+  // Capped at what's left like catch-up's (an instalment edited up), so the two never disagree.
+  const occurrences = (planCatchUp(template, today, now, { order, all })?.occurrences ?? []).filter((o) => !known.has(o.id))
   const { added, left, paidOff } = emiProgress(template, [...all, ...occurrences])
   if (paidOff || left <= 0) return null
   const { recurrence: _r, receiptUrl: _u, receiptPath: _p, photos: _ph, ...rest } = template
   const base: Expense = { ...rest, id: `${template.id}_payoff`, date: today, recurringFrom: template.id, createdAt: now, updatedAt: now }
-  const payoff = emiPart(template, base, left, { total: emi.total, months: emi.months, n: added + 1, payoff: true })
+  const payoff = emiPart(template, base, left, { total: emi.total, months: emi.months, n: added + 1, payoff: true }, order)
   return { occurrences, payoff, template: { ...template, recurrence: undefined } }
 }
 

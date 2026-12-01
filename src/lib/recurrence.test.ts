@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense, Recurrence } from '@/types'
-import { daysInMonth, dueOccurrences, firstNextDate, makeOccurrence, MAX_CATCH_UP, nextAfter, nthOccurrence, occurrenceId, planCatchUp } from './recurrence'
+import {
+  daysInMonth,
+  dueOccurrences,
+  emiCapToLeft,
+  firstNextDate,
+  makeOccurrence,
+  MAX_CATCH_UP,
+  nextAfter,
+  nthOccurrence,
+  occurrenceId,
+  planCatchUp,
+} from './recurrence'
 import { computeSplits } from './splits'
 
 const tpl = (date: string, recurrence?: Recurrence) => ({ date, recurrence })
@@ -292,5 +303,41 @@ describe('EMI catch-up', () => {
     expect(plan.occurrences.map((o) => o.emi?.n)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     expect(t.amount + plan.occurrences.reduce((s, o) => s + o.amount, 0)).toBe(1200005)
     expect(plan.template.recurrence).toBeUndefined()
+  })
+  it('gives a copy’s odd paisa by the group’s member order, as the form does, not by stored key order', () => {
+    // Stored with b's key first; 333 split equally between a and b leaves one paisa over.
+    const t: Expense = { ...emiTpl, splits: { b: 167, a: 167 }, splitType: 'equal', splitInput: { selected: ['b', 'a'] } }
+    // The form orders people by name: here b ("Anil") before a ("Zoya").
+    expect(makeOccurrence(t, '2027-02-05', 1, ['b', 'a']).splits).toEqual(computeSplits(333, 'equal', { selected: ['b', 'a'] }, ['b', 'a']))
+    expect(makeOccurrence(t, '2027-02-05', 1, ['b', 'a']).splits).toEqual({ b: 167, a: 166 })
+    expect(makeOccurrence(t, '2027-02-05', 1, ['a', 'b']).splits).toEqual({ a: 167, b: 166 })
+    // Members unknown: by id, whatever order the keys were stored in.
+    expect(makeOccurrence(t, '2027-02-05', 1).splits).toEqual({ a: 167, b: 166 })
+    // Someone the order doesn't list (left the group) comes after everyone it does.
+    expect(makeOccurrence(t, '2027-02-05', 1, ['b']).splits).toEqual({ b: 167, a: 166 })
+  })
+
+  it('caps catch-up at what’s left when an instalment was edited up, and adds nothing past it', () => {
+    const t: Expense = { ...emiTpl, recurrence: { freq: 'monthly', nextDate: '2027-03-05', until: '2027-03-05' } }
+    // Instalment 2 was edited up from 333 to 600: only 66 of the 1,000 is left for instalment 3.
+    const two = { ...makeOccurrence(emiTpl, '2027-02-05'), amount: 600, paidBy: { a: 600 }, splits: { a: 360, b: 240 } }
+    const plan = planCatchUp(t, '2027-06-01', 5, { all: [t, two] })!
+    expect(plan.occurrences).toHaveLength(1)
+    const last = plan.occurrences[0]
+    expect(last.amount).toBe(66)
+    expect(last.emi).toEqual({ total: 1000, months: 3, n: 3 })
+    expect(sum(last.splits)).toBe(66)
+    expect(sum(last.paidBy)).toBe(66)
+    expect(last.splits).toEqual(last.splitInput.exact)
+    // Edited up past the total: nothing more is added.
+    expect(planCatchUp(t, '2027-06-01', 5, { all: [t, { ...two, amount: 700 }] })!.occurrences).toEqual([])
+    // Without the group's expenses, nothing is capped (as before).
+    expect(planCatchUp(t, '2027-06-01', 5)!.occurrences[0].amount).toBe(333)
+  })
+
+  it('emiCapToLeft doesn’t count a copy another phone already added twice', () => {
+    const copies = planCatchUp(emiTpl, '2027-06-01', 5)!.occurrences
+    // Both copies already in the list (another phone wrote them): rewriting them changes nothing.
+    expect(emiCapToLeft(emiTpl, copies, [emiTpl, ...copies]).map((c) => c.amount)).toEqual([333, 333])
   })
 })

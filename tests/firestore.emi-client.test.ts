@@ -2,6 +2,9 @@
  * The app's own EMI writes pass the rules: every instalment catch-up adds (src/lib/recurrence.ts
  * planCatchUp), written as one batch with the template's schedule moving on, and Pay off the rest
  * now (src/lib/emi.ts planPayOff), written the way firebaseRepo.payOffEmi does.
+ *
+ * Standing note: an EMI template's edit runs close to Firestore's 1000-expression limit per
+ * request. Rerun this file after any change to firestore.rules, not only to the EMI block.
  */
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
@@ -96,6 +99,36 @@ describe('EMI catch-up from the app', () => {
       await assertSucceeds(batch.commit())
     })
   }
+})
+
+describe('EMI catch-up capped at what is left', () => {
+  it('accepts a smaller last instalment after an earlier one was edited up', async () => {
+    const tpl = template('2026-06-15', 60000, 12)
+    // Instalments 2 to 11 (Jul to Apr) are in, instalment 2 edited up from 5,000 to 7,000.
+    const first = planCatchUp(tpl, '2027-04-20')
+    if (first?.occurrences.length !== 10) throw new Error('instalments 2 to 11 not planned')
+    const copies = first.occurrences
+      .map((o) => prepareOccurrence(o, group))
+      .map((c, i) => (i === 0 ? { ...c, amount: 7000, paidBy: { alice: 7000 }, splits: { alice: 3500, bob: 3500 } } : c))
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const fs = ctx.firestore()
+      for (const e of [first.template, ...copies]) {
+        const { id, ...data } = plain(e)
+        await setDoc(doc(fs, `groups/g1/expenses/${id}`), data)
+      }
+    })
+    const plan = planCatchUp(first.template, '2027-05-20', 5, { all: [first.template, ...copies] })
+    if (plan?.occurrences.length !== 1) throw new Error('instalment 12 not planned')
+    const last = plan.occurrences[0]
+    if (last.id !== 'e1_2027-05-15' || last.amount !== 3000 || last.emi?.n !== 12) throw new Error(`instalment 12 is ${last.id} ${last.amount}`)
+    const fs = env.authenticatedContext('bob').firestore()
+    const batch = writeBatch(fs)
+    const { id, ...data } = plain(prepareOccurrence(last, group))
+    batch.set(doc(fs, `groups/g1/expenses/${id}`), data)
+    batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: plan.template.recurrence ? plain(plan.template).recurrence : deleteField() })
+    batch.update(doc(fs, 'groups/g1'), { updatedAt: Date.now() })
+    await assertSucceeds(batch.commit())
+  })
 })
 
 describe('EMI pay-off from the app', () => {

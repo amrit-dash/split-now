@@ -780,6 +780,9 @@ service cloud.firestore {
 
         // EMI (src/lib/emi.ts): a total paid in `months` equal instalments; `n` is which one this
         // is (the template is 1; the pay-off may be months + 1 when every instalment is in).
+        // Standing note: an EMI template's edit runs close to Firestore's 1000-expression limit per
+        // request. After any change to these rules (or to the expense rules they sit in), rerun
+        // tests/firestore.emi-client.test.ts, which makes that write, before shipping.
         function validEmi(d) {
           return !('emi' in d) || (
             d.emi is map
