@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense, Recurrence } from '@/types'
 import { daysInMonth, dueOccurrences, firstNextDate, makeOccurrence, MAX_CATCH_UP, nextAfter, nthOccurrence, occurrenceId, planCatchUp } from './recurrence'
+import { computeSplits } from './splits'
 
 const tpl = (date: string, recurrence?: Recurrence) => ({ date, recurrence })
 
@@ -224,7 +225,8 @@ describe('EMI catch-up', () => {
     category: 'shopping',
     date: '2027-01-05',
     paidBy: { a: 334 },
-    splits: { a: 167, b: 167 },
+    // The form splits the total (600 / 400) and scales that to instalment 1.
+    splits: { a: 200, b: 134 },
     splitType: 'exact',
     // The template's split input is in total units (the form edits the plan).
     splitInput: { exact: { a: 600, b: 400 } },
@@ -248,6 +250,25 @@ describe('EMI catch-up', () => {
     }
     expect(plan.template.recurrence).toBeUndefined()
     expect(334 + sum(Object.fromEntries(plan.occurrences.map((o) => [o.id, o.amount])))).toBe(1000)
+  })
+
+  it('a copy’s shares are what its own split details give, so saving it unchanged moves no money', () => {
+    for (const o of planCatchUp(emiTpl, '2027-06-01')!.occurrences) expect(o.splits).toEqual(o.splitInput.exact)
+    const items: Expense = {
+      ...emiTpl,
+      splits: { a: 251, b: 83 },
+      splitType: 'itemized',
+      splitInput: {
+        items: [
+          { name: 'Phone', amount: 701, members: ['a'] },
+          { name: 'Case', amount: 299, members: ['a', 'b'] },
+        ],
+      },
+    }
+    for (const o of planCatchUp(items, '2027-06-01')!.occurrences) {
+      expect(o.splitInput.items!.reduce((s, it) => s + it.amount, 0)).toBe(o.amount)
+      expect(o.splits).toEqual(computeSplits(o.amount, 'itemized', o.splitInput, ['a', 'b']))
+    }
   })
 
   it('numbers a copy by its date, not by how many copies exist', () => {

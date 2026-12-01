@@ -1,6 +1,7 @@
-import type { Expense, Recurrence, RecurrenceFreq } from '@/types'
+import type { Expense, MemberId, Recurrence, RecurrenceFreq, SplitInput } from '@/types'
 import { emiInstalment, scaleSplitInput } from './emi'
 import { reallocate } from './fx'
+import { computeSplits, SplitError } from './splits'
 
 /**
  * Recurring expenses without a server.
@@ -156,20 +157,39 @@ function occurrenceIndex(anchor: string, freq: RecurrenceFreq, date: string): nu
 /**
  * An EMI copy is instalment n, numbered by its date (the template is 1) rather than by counting
  * the copies, so a deleted instalment or two phones catching up never shift the numbers. Its
- * amount is that instalment's share of the total, and who paid and who owes are scaled to it.
- * The template's split input is in total units, so it is scaled from the total.
+ * amount is that instalment's share of the total, and who paid is scaled to it.
+ *
+ * The template's split input is in total units, so it is scaled from the total once, and the
+ * shares are worked out from that scaled input the way the form does. Scaling the template's
+ * shares (already rounded once to instalment 1) would round twice and could differ from the
+ * input by a paisa, so opening an unchanged instalment and saving it would move money.
  */
 function emiCopy(template: Expense, copy: Expense): Expense {
   const emi = template.emi!
   const n = occurrenceIndex(template.date, template.recurrence?.freq ?? 'monthly', copy.date) + 1
   const amount = emiInstalment(emi.total, emi.months, n)
-  const out: Expense = { ...copy, amount, emi: { total: emi.total, months: emi.months, n } }
-  if (amount !== template.amount) {
-    out.paidBy = reallocate(template.paidBy, amount)
+  const splitInput = scaleSplitInput(template.splitInput, emi.total, amount) ?? template.splitInput
+  const out: Expense = { ...copy, amount, splitInput, emi: { total: emi.total, months: emi.months, n } }
+  if (amount !== template.amount) out.paidBy = reallocate(template.paidBy, amount)
+  try {
+    out.splits = computeSplits(amount, template.splitType, splitInput, splitMembers(template.splits, splitInput))
+  } catch (e) {
+    // An input the form would refuse (someone's item left the group): keep the old scaling rather than skip the instalment.
+    if (!(e instanceof SplitError)) throw e
     out.splits = reallocate(template.splits, amount)
   }
-  out.splitInput = scaleSplitInput(template.splitInput, emi.total, amount) ?? template.splitInput
   return out
+}
+
+/** Everyone a split names, the people it charges first, for computeSplits' member order. */
+function splitMembers(splits: Expense['splits'], input: SplitInput): MemberId[] {
+  const ids = [
+    ...Object.keys(splits),
+    ...(input.selected ?? []),
+    ...(input.items ?? []).flatMap((it) => it.members),
+    ...[input.exact, input.percent, input.shares, input.adjust].flatMap((r) => Object.keys(r ?? {})),
+  ]
+  return [...new Set(ids)]
 }
 
 /** Everything a client needs to write to catch a template up, or null if nothing is due. */

@@ -130,6 +130,10 @@ describe('emiCatchUpBlocked', () => {
     const approved = { ...pending, approvals: { u2: true as const } }
     expect(emiCatchUpBlocked(approved, [approved], members)).toBe(false)
   })
+  it('blocks while the plan is flagged', () => {
+    const flagged: Expense = { ...tpl, dispute: { u2: { byUid: 'u2', memberId: 'b', reason: 'Wrong total', at: 1 } } }
+    expect(emiCatchUpBlocked(flagged, [flagged], members)).toBe(true)
+  })
   it('blocks an approval-needing template while the members are unknown', () => {
     const approved = { ...tpl, requiresApproval: true, approvals: { u2: true as const } }
     expect(emiCatchUpBlocked(approved, [approved])).toBe(true)
