@@ -791,11 +791,39 @@ service cloud.firestore {
             // the pay-off ("Pay off the rest now") is one per plan: its id is <templateId>_payoff
             && (!('payoff' in d.emi) || (d.emi.payoff == true
                 && d.get('recurringFrom', null) is string && expenseId == d.recurringFrom + '_payoff'))
-            // The plan itself (the template) is instalment 1 and never less than its own amount,
-            // since approval is judged on the total: a tiny total can't wave a big amount through.
-            // It starts out repeating (Stop and the pay-off clear `recurrence` later).
-            && (d.get('recurringFrom', null) is string || (d.emi.n == 1 && d.emi.total >= d.amount
-                && (request.method != 'create' || d.get('recurrence', null) != null))));
+            // The plan itself (the template) is instalment 1, and its amount is one instalment (at
+            // most total / months + 1, without division), since approval is judged on the total: a
+            // tiny total can't wave a big amount through. It starts out repeating monthly (Stop and
+            // the pay-off clear `recurrence` later).
+            && (d.get('recurringFrom', null) is string || (d.emi.n == 1
+                && d.amount * d.emi.months <= d.emi.total + d.emi.months
+                && (request.method != 'create' || (d.get('recurrence', null) is map && d.recurrence.get('freq', '') == 'monthly')))));
+        }
+        // An edit never changes which plan a copy belongs to (a template given a recurringFrom
+        // would be judged on its instalment and could drop its OK), nor a copy's or pay-off's plan.
+        function planLinkKept(d) {
+          return request.method == 'create'
+            || (d.get('recurringFrom', null) == resource.data.get('recurringFrom', null)
+                && (!(d.get('recurringFrom', null) is string) || d.get('emi', null) == resource.data.get('emi', null)));
+        }
+        function isoDate(s) {
+          return s is string && s.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+        }
+        function lastDayOf(y, m) {
+          return m == 2 ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) : (m in [4, 6, 9, 11] ? 30 : 31);
+        }
+        // Instalment n is dated n - 1 months after the template, on the template's day clamped to
+        // that month's last day (src/lib/recurrence.ts nthOccurrence), and not after the plan's
+        // `until`: exactly one valid date, so one id, per instalment.
+        function emiDateOk(d, tpl) {
+          let y = int(d.date[0:4]);
+          let m = int(d.date[5:7]);
+          let day = int(tpl.date[8:10]);
+          let last = lastDayOf(y, m);
+          return isoDate(d.date) && isoDate(tpl.date)
+            && (y * 12 + m) - (int(tpl.date[0:4]) * 12 + int(tpl.date[5:7])) == d.emi.n - 1
+            && int(d.date[8:10]) == (day < last ? day : last)
+            && (!('until' in tpl.recurrence) || d.date <= tpl.recurrence.until);
         }
         function isPayoff(d) {
           return 'emi' in d && d.emi.get('payoff', false) == true;
@@ -813,18 +841,22 @@ service cloud.firestore {
         // template must still repeat now. An EMI instalment is <templateId>_<date> on either
         // authoring path, numbered 2…months, and at most one minor unit over total / months
         // (instalments differ only by the odd paisa; written without division). The pay-off is an
-        // ordinary create by whoever taps it: at most the whole total, after instalment 1, and the
-        // same batch clears the template's schedule (get() reads the state before the batch).
+        // ordinary create by whoever taps it, after instalment 1 and at most what's left, while the
+        // plan still repeats; the same batch clears the template's schedule (get() reads the
+        // state before the batch, so it still sees `recurrence`).
         function newCopyOk(d) {
           let tpl = get(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data;
           return !('emi' in d)
             ? tpl.get('recurrence', null) != null
             : emiPlanOk(d, tpl) && d.emi.n >= 2
+              && tpl.get('recurrence', null) != null
               && (isPayoff(d)
-                ? d.amount <= tpl.emi.total
-                : (tpl.get('recurrence', null) != null
-                    && d.date is string && expenseId == d.recurringFrom + '_' + d.date
+                // what's left after n - 1 instalments of at least floor(total / months) each
+                // (amount + (n - 1) * floor(total / months) <= total, times months to stay in ints)
+                ? d.amount * tpl.emi.months + (d.emi.n - 1) * (tpl.emi.total - tpl.emi.total % tpl.emi.months) <= tpl.emi.total * tpl.emi.months
+                : (isoDate(d.date) && expenseId == d.recurringFrom + '_' + d.date
                     && d.emi.n <= d.emi.months
+                    && emiDateOk(d, tpl)
                     && d.amount * tpl.emi.months <= tpl.emi.total + tpl.emi.months));
         }
         function copyRulesOk(d) {
@@ -877,6 +909,7 @@ service cloud.firestore {
           let d = request.resource.data;
           return (validAuthor() || isOccurrence())
             && validEmi(d)
+            && planLinkKept(d)
             && copyRulesOk(d)
             && validOriginal(d)
             && validReceipt(d)

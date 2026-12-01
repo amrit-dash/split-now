@@ -465,12 +465,78 @@ describe('EMI', () => {
       await seed({ ...rent, ...huge })
       await assertFails(write(payoff()))
       await assertFails(write(payoff({ ...huge, emi: { total: 10000000, months: 12, n: 4, payoff: true } })))
-      // an approved plan: more than the total, a different plan, or n 1 are refused
+      // an approved plan that has stopped repeating can't be paid off
+      await seed({ ...noRecurrence, requiresApproval: true, approvals: { bob: true } })
+      await assertFails(write(payoff()))
+      // an approved plan: more than the total, more than what's left after n - 1 instalments, a different plan, or n 1 are refused
       await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
       await assertFails(write(payoff({ amount: 60001 })))
+      await assertFails(write(payoff({ amount: 45001 })))
       await assertFails(write(payoff({ emi: { total: 120000, months: 12, n: 4, payoff: true } })))
       await assertFails(write(payoff({ emi: { total: 60000, months: 12, n: 1, payoff: true } })))
-      await assertSucceeds(write(payoff({ amount: 60000 })))
+      await assertSucceeds(write(payoff({ amount: 45000 })))
+    })
+
+    it('a plan’s link and a copy’s plan never change on an edit', async () => {
+      // a pending plan given a recurringFrom would be judged on its instalment and could drop its OK
+      await seed({ ...tpl, requiresApproval: true })
+      await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { recurringFrom: 'zz', requiresApproval: deleteField(), updatedBy: 'alice' }))
+      await assertFails(updateDoc(doc(db('alice'), 'groups/g1/expenses/e1'), { recurringFrom: 'zz', updatedBy: 'alice' }))
+      await seed(copyOf(2, '2026-02-05'), 'e1_2026-02-05')
+      const copy = doc(db('alice'), 'groups/g1/expenses/e1_2026-02-05')
+      await assertFails(updateDoc(copy, { recurringFrom: deleteField(), updatedBy: 'alice' }))
+      await assertFails(updateDoc(copy, { recurringFrom: 'e9', updatedBy: 'alice' }))
+      await assertFails(updateDoc(copy, { emi: { total: 6000, months: 12, n: 2 }, updatedBy: 'alice' }))
+      await assertFails(updateDoc(copy, { emi: { total: 60000, months: 12, n: 3 }, updatedBy: 'alice' }))
+      await assertSucceeds(updateDoc(copy, { notes: 'Paid by card', updatedBy: 'alice' }))
+    })
+  })
+
+  describe('one instalment per month', () => {
+    it('an instalment’s date follows from its number, and nothing else is accepted', async () => {
+      await seed(tpl)
+      for (const uid of ['alice', 'bob']) {
+        const put = (id: string, data: Record<string, unknown>) => setDoc(doc(db(uid), `groups/g1/expenses/${id}`), data)
+        // a suffix that isn't a date
+        await assertFails(put('e1_abc', { ...copyOf(2, 'abc') }))
+        await assertFails(put('e1_2026-2-5', { ...copyOf(2, '2026-2-5') }))
+        // the wrong n for the date
+        await assertFails(put('e1_2026-02-05', copyOf(3, '2026-02-05')))
+        await assertFails(put('e1_2026-03-05', copyOf(2, '2026-03-05')))
+        // a second copy in the same month, another day
+        await assertFails(put('e1_2026-02-06', copyOf(2, '2026-02-06')))
+        await assertFails(put('e1_2026-02-04', copyOf(2, '2026-02-04')))
+      }
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-05'), copyOf(2, '2026-02-05')))
+    })
+
+    it('nothing after the plan’s last date', async () => {
+      await seed({ ...tpl, recurrence: { freq: 'monthly', nextDate: '2026-02-05', until: '2026-03-05' } })
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-03-05'), copyOf(3, '2026-03-05')))
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-04-05'), copyOf(4, '2026-04-05')))
+    })
+
+    it('a 31st start lands on the last day of shorter months, 29 Feb in a leap year', async () => {
+      await seed({ ...tpl, date: '2026-01-31', recurrence: { freq: 'monthly', nextDate: '2026-02-28' } })
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-27'), copyOf(2, '2026-02-27')))
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-29'), copyOf(2, '2026-02-29')))
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-02-28'), copyOf(2, '2026-02-28')))
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-03-31'), copyOf(3, '2026-03-31')))
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-04-30'), copyOf(4, '2026-04-30')))
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2026-04-31'), copyOf(4, '2026-04-31')))
+      await seed({ ...tpl, id: 'e1', date: '2028-01-31', recurrence: { freq: 'monthly', nextDate: '2028-02-29' } })
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2028-02-28'), copyOf(2, '2028-02-28')))
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2028-02-29'), copyOf(2, '2028-02-29')))
+      // a year boundary: December start, January copy
+      await seed({ ...tpl, date: '2026-12-15', recurrence: { freq: 'monthly', nextDate: '2027-01-15' } })
+      await assertSucceeds(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2027-01-15'), copyOf(2, '2027-01-15')))
+    })
+
+    it('a plan repeats monthly and its own amount is one instalment', async () => {
+      const fs = db('alice')
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/w1'), { ...tpl, id: 'w1', recurrence: { freq: 'weekly', nextDate: '2026-01-12' } }))
+      await assertFails(setDoc(doc(fs, 'groups/g1/expenses/w2'), { ...tpl, id: 'w2', amount: 5002, paidBy: { alice: 5002 } }))
+      await assertSucceeds(setDoc(doc(fs, 'groups/g1/expenses/w3'), { ...tpl, id: 'w3', amount: 5001, paidBy: { alice: 5001 } }))
     })
   })
 })
