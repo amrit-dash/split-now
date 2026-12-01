@@ -7,13 +7,14 @@ import { StepPlayer, StepText } from '@/features/help/StepPlayer'
 import { StoryPlayer } from '@/features/help/StoryPlayer'
 import { APP_SEMVER, useWhatsNew } from '@/hooks/useWhatsNew'
 import { usePageTitle } from '@/lib/brand'
-import { countedSections, guideLayout, guideOrder, type HelpSection, nextInGuide, pickStory, relatedOf, searchHelp, sectionsFor } from '@/lib/help'
+import { countedSections, flagHides, guideLayout, guideOrder, type HelpSection, nextInGuide, pickStory, relatedOf, searchHelp, sectionsFor } from '@/lib/help'
 import { countsAsRead, dwellFor, EMPTY_HELP_PROGRESS, helpProgress, withDone } from '@/lib/help-progress'
 import { ProCelebration } from '@/features/help/ProCelebration'
 import { repo } from '@/data'
 import { useMe } from '@/hooks/auth'
 import { useHelpProgressLoaded, useHelpProgressState } from '@/hooks/useHelpProgress'
 import { useMode } from '@/hooks/useMode'
+import { useAppConfig } from '@/hooks/useAppConfig'
 import { HelpRing } from '@/features/help/HelpRing'
 import { CHAPTERS, SECTIONS } from '@/lib/help-content'
 import { type Release, releasesFor } from '@/lib/whats-new'
@@ -220,7 +221,7 @@ function DoneMark({ done }: { done: boolean }) {
 
 /** The sections this person's mode shows, which they've finished, and the ring's numbers. */
 function useGuide() {
-  const shown = sectionsFor(useMode(), SECTIONS)
+  const shown = sectionsFor(useMode(), SECTIONS, useAppConfig().flags)
   const p = useHelpProgressState()
   const done = new Set(p.done)
   return {
@@ -355,14 +356,16 @@ function useStayed(): { ms: number; need: number } {
 
 function SectionPage({ id }: { id: string }) {
   const { user } = useMe()
-  const shown = sectionsFor(useMode(), SECTIONS)
+  const { flags } = useAppConfig()
+  const shown = sectionsFor(useMode(), SECTIONS, flags)
   const progress = useHelpProgressLoaded()
   // Read means all three (owner, 23 Oct 2026): the steps or story played to the end, the page
   // scrolled to its end, and the random 5–7.5 s on it (useStayed). The header's tick follows.
   const [played, setPlayed] = useState(false)
   const [endSeen, setEndSeen] = useState(false)
   const stayed = useStayed()
-  const s = SECTIONS.find((x) => x.id === id)
+  // a section for a feature that's switched off isn't here, even from an old link
+  const s = SECTIONS.find((x) => x.id === id && !flagHides(x, flags))
   useEffect(() => {
     const finished = endSeen && (played || !(s?.story || s?.steps?.length))
     if (countsAsRead(finished, stayed.ms, stayed.need) && progress && !progress.done.includes(id)) void repo.saveHelpProgress(user.uid, withDone(progress, id))

@@ -53,19 +53,20 @@ export const SECTIONS: HelpSection[] = [
   },
   {
     id: 'how-emi-works',
-    icon: 'lightning',
+    icon: 'battery',
     chapter: 'expenses',
     title: 'How EMIs work',
-    summary: 'A big buy that charges up one bar a month.',
-    keywords: ['emi', 'instalment', 'installment', 'monthly', 'loan', 'phone', 'pay off', 'battery', 'charge'],
+    summary: 'A big buy, paid off one bar a month.',
+    keywords: ['emi', 'instalment', 'installment', 'loan', 'monthly', 'pay off', 'phone'],
+    flag: 'emi',
     story: {
       kind: 'charge',
       beats: [
         'An EMI is like charging a phone: ₹60,000 over 12 months fills its battery one bar at a time.',
-        'Each month the instalment is added by itself, on the same day, and split like the first. One bar charges.',
-        'Only the charged bars count in balances. The rest waits: 3 of 12 added, ₹45,000 left.',
-        '**Pay off the rest now** charges every bar left in one go, as one last instalment.',
-        'Paid off: the EMI ends and nothing more is added. **Stop** ends one early with no last instalment.',
+        'Each month you pay the instalment, added by itself on the same day. One bar charges, and Ravi and Meera each owe you their share.',
+        'Everyone’s share of each instalment counts in balances. The rest waits: 3 of 12 added, ₹45,000 left.',
+        '**Pay off the rest now** charges every bar left in one go: you pay what is left, and their shares of it count too.',
+        'Paid off: the phone is yours, in 4 instalments, and nothing more is added. **Stop** ends one early with no last instalment.',
       ],
     },
     points: [
@@ -1170,10 +1171,11 @@ export const SECTIONS: HelpSection[] = [
   },
   {
     id: 'emi',
-    icon: 'card',
+    icon: 'battery',
     chapter: 'expenses',
     title: 'Pay for something in EMIs',
     summary: 'A total paid in equal monthly instalments, added for you.',
+    flag: 'emi',
     keywords: ['emi', 'instalment', 'installment', 'loan', 'no cost emi', 'monthly payments', 'pay off', 'phone', 'credit card'],
     steps: [
       { text: 'In Add expense, tap **EMI** at the top.', mark: 'mode' },

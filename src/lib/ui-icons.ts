@@ -12,6 +12,7 @@ export const UI_ICONS = [
   'archive',
   'arrowBack',
   'badge',
+  'battery',
   'bell',
   'bellRinging',
   'bellSlash',

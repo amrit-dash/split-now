@@ -203,17 +203,16 @@ const SHOTS = [
     go: async (page, url) => {
       await page.goto(`${url}/add?group=g_flat`)
       await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Phone')
+      // the amount first, as e2e/emi.spec.ts does: picking EMI carries it over as the plan's Total
       await page.getByLabel('Amount', { exact: true }).or(page.getByPlaceholder('0.00')).first().fill('60000')
-      await byId(page, 'more-card').locator('button[aria-expanded]').first().click()
-      await page.locator('#expense-repeat').click()
-      await page.getByRole('option', { name: 'EMI' }).click()
-      await page.locator('#emi-months').fill('12')
+      await byId(page, 'emi-mode').click()
+      await byId(page, 'emi-months-12').click()
       await byId(page, 'emi-plan').waitFor()
     },
+    // steps 3 and 4 happen later (an instalment added, the expense opened), so this shot marks only 1 and 2
     marks: (page) => ({
-      1: byId(page, 'more-card').locator('button[aria-expanded]').first(),
-      2: page.locator('#expense-repeat'),
-      3: page.locator('#emi-months'),
+      1: byId(page, 'emi-mode'),
+      2: byId(page, 'emi-fields'),
     }),
   },
   {

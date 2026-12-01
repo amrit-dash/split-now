@@ -4,6 +4,7 @@
  * scenes in src/features/help/. Pure: no React, no storage.
  */
 
+import type { FlagName } from './flags'
 import type { Mode } from './mode'
 import type { UiIconName } from './ui-icons'
 
@@ -61,6 +62,11 @@ export interface HelpSection {
    * modes show it. What arrives for someone (an expense to approve, a captured payment) stays in Simple.
    */
   advanced?: true
+  /**
+   * the feature switch (src/lib/flags.ts) its feature sits behind: while an admin has it off, the
+   * section is gone from the guide, search, Related links and its own page, as the feature is
+   */
+  flag?: FlagName
   /** the icon on its card and row (src/lib/ui-icons.ts) */
   icon?: UiIconName
   steps?: HelpStep[]
@@ -109,7 +115,7 @@ export const STORY_ANIM_MS: Record<StoryKind, number[]> = {
   jars: [1350, 1800, 1850],
   doors: [1700, 1500, 2300],
   pro: [1600, 2100, 1300, 1300],
-  charge: [1500, 1700, 3000, 2600, 1300],
+  charge: [1500, 2050, 3000, 2600, 1300],
 }
 
 /** An explainer beat stays until its caption is read and its picture has finished, plus a moment to take it in. */
@@ -209,11 +215,15 @@ export function nextInGuide(id: string, order: HelpSection[]): HelpSection | nul
 /**
  * The guide a mode shows: Advanced has every section; Simple leaves out the ones for features it
  * hides, so its guide (and its search, front page and Related links, given this list) only talks
- * about what the person can see. Order is kept.
+ * about what the person can see. A section whose feature an admin switched off (`flag`) is left out
+ * in both modes. Order is kept.
  */
-export function sectionsFor(mode: Mode, sections: HelpSection[]): HelpSection[] {
-  return mode === 'advanced' ? sections : sections.filter((s) => !s.advanced)
+export function sectionsFor(mode: Mode, sections: HelpSection[], flags?: Partial<Record<FlagName, boolean>>): HelpSection[] {
+  return sections.filter((s) => (mode === 'advanced' || !s.advanced) && !flagHides(s, flags))
 }
+
+/** Whether a section's feature switch is off (a switch that is missing counts as on, as useFlag does). */
+export const flagHides = (s: HelpSection, flags?: Partial<Record<FlagName, boolean>>): boolean => !!s.flag && flags?.[s.flag] === false
 
 /** The sections Help's progress counts: the ones the guide lists (an unlisted one can't be found from it). */
 export const countedSections = (shown: HelpSection[]): string[] => shown.filter((s) => !s.unlisted).map((s) => s.id)
