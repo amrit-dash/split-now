@@ -24,9 +24,8 @@ import {
   settlementActivity,
   type NewActivity,
 } from '@/lib/activity'
-import { editAutoApproved } from '@/lib/approval'
-import { prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff } from '@/lib/trust'
-import { EMI_ENDED, payOffRefusal } from '@/lib/emi'
+import { editAutoApprovedFor, prepareExpenseSave, prepareImportedSettlement, prepareOccurrence, preparePayOff } from '@/lib/trust'
+import { EMI_ENDED, emiRestoreRefusal, payOffRefusal } from '@/lib/emi'
 import {
   activityCtxFor,
   byCreatedDesc,
@@ -816,7 +815,7 @@ export function createLocalRepo(): Repo {
       }
       const g = state.groups[e.groupId]
       const next = prepareExpenseSave(prev, e, g, actor())
-      const autoApproved = !!prev && !!g && editAutoApproved({ group: g, before: prev, after: next })
+      const autoApproved = !!prev && !!g && editAutoApprovedFor(prev, next, g)
       state.expenses[e.id] = next
       if (!prev) unarchiveFor(e.groupId, expenseMemberIds(next))
       else edited(e.groupId, prev, next)
@@ -838,6 +837,12 @@ export function createLocalRepo(): Repo {
       if (inTrash(groupId, 'Restoring expense')) return
       const e = state.expenses[id]
       if (!e?.deletedAt) return
+      // An EMI instalment from a plan that changed or was paid off since would make the plan add up wrong (as firebaseRepo).
+      const why = emiRestoreRefusal(
+        e,
+        Object.values(state.expenses).filter((x) => x.groupId === groupId),
+      )
+      if (why) throw new Error(why)
       const { deletedAt: _t, deletedBy: _b, ...rest } = e
       state.expenses[id] = rest
       edited(groupId, e, rest)
@@ -1081,8 +1086,8 @@ export function createLocalRepo(): Repo {
       commit()
     },
 
-    async payOffEmi(template, occurrences, payoff) {
-      const context = `Paying off “${template.description}”`
+    async payOffEmi(template, occurrences, payoff, opts) {
+      const context = `Paying off “${opts?.description ?? template.description}”`
       if (inTrash(template.groupId, context)) return
       const current = state.expenses[template.id]
       // The checks firestore.rules makes, before anything is written (as firebaseRepo does):

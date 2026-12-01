@@ -38,6 +38,7 @@ import {
   emiReadOnly,
   emiPlanNote,
   splitPreview,
+  emiPayersKept,
   entryModes,
   emiCurrencyNote,
   emiMonthsPick,
@@ -941,6 +942,23 @@ describe('EMI', () => {
     expect(validate(back, { ...two, today: '2026-10-08' })).toEqual({})
   })
 
+  it('keeps several payers exactly as stored when they weren’t touched', () => {
+    const { expense: e } = toExpense(emiDraft({ multiPay: true, payers: { me: 4000000, p: 1000000, r: 1000000 } }), save)
+    const back = seed({ existing: e })
+    expect(emiPayersKept(e, back.payers as Record<string, number>, e.amount)).toBe(true)
+    const { expense: again } = toExpense({ ...back, description: 'New phone' }, { ...save, existing: e })
+    expect(again.paidBy).toBe(e.paidBy)
+    // Touched (a payer's amount changed): worked out from what the form says.
+    const moved = { ...back.payers, me: (back.payers.me ?? 0) + 100, p: (back.payers.p ?? 0) - 100 }
+    expect(emiPayersKept(e, moved as Record<string, number>, e.amount)).toBe(false)
+    const { expense: edited } = toExpense({ ...back, payers: moved }, { ...save, existing: e })
+    expect(edited.paidBy).not.toBe(e.paidBy)
+    expect(Object.values(edited.paidBy).reduce((a, b) => a + b, 0)).toBe(e.amount)
+    // A different instalment 1 (the total changed): never the stored payers.
+    expect(emiPayersKept(e, back.payers as Record<string, number>, e.amount + 1)).toBe(false)
+    expect(emiPayersKept(undefined, back.payers as Record<string, number>, e.amount)).toBe(false)
+  })
+
   it('keeps the schedule on an edit that leaves the date alone', () => {
     const { expense: e } = toExpense(emiDraft(), two)
     const existing = { ...e, recurrence: { ...e.recurrence!, nextDate: '2026-11-08' } }
@@ -1200,7 +1218,18 @@ describe('EMI', () => {
     expect(splitPreview(emiDraft(), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹2,500 each a month')
     expect(splitPreview(emiDraft(), { me: 4000000, p: 2000000 }, ord, name)).toBe('A month: You ₹3,333.33 · Priya ₹1,666.67')
     // the first instalments carry the odd paise: instalment 1 of ₹60,000.04 is ₹5,000.01
-    expect(splitPreview(emiDraft({ amount: 6000004 }), { me: 3000002, p: 3000002 }, ord, name)).toBe('A month: You ₹2,500.01 · Priya ₹2,500')
+    // split equally but uneven by that paisa: still one amount each, the larger share
+    expect(splitPreview(emiDraft({ amount: 6000004 }), { me: 3000002, p: 3000002 }, ord, name)).toBe('₹2,500.01 each a month')
+    // ₹60,000 over 12 months between three: ₹1,666.67, ₹1,666.67 and ₹1,666.66
+    expect(splitPreview(emiDraft(), { me: 2000000, p: 2000000, r: 2000000 }, ['me', 'p', 'r'], name)).toBe('₹1,666.67 each a month')
+    // an exact split a paisa apart is still a list: the person chose those amounts
+    expect(splitPreview(emiDraft({ amount: 6000004, splitType: 'exact' }), { me: 3000002, p: 3000002 }, ord, name)).toBe(
+      'A month: You ₹2,500.01 · Priya ₹2,500',
+    )
+    // not an EMI: an equal split that's uneven by a paisa still lists the shares
+    expect(splitPreview(emiDraft({ repeat: 'never', amount: 100 }), { me: 34, p: 33, r: 33 }, ['me', 'p', 'r'], name)).toBe(
+      'You ₹0.34 · Priya ₹0.33 · Rahul ₹0.33',
+    )
     // not an EMI, or the months aren't set yet: the share of the amount
     expect(splitPreview(emiDraft({ repeat: 'monthly' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')
     expect(splitPreview(emiDraft({ months: '' }), { me: 3000000, p: 3000000 }, ord, name)).toBe('₹30,000.00 each')

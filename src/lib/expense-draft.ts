@@ -726,18 +726,22 @@ export function splitPreview(d: Draft, splits: Record<MemberId, Cents> | undefin
   const monthly = d.repeat === 'emi' && !!months && validAmount(d) && d.amount >= months
   const shown = monthly ? reallocate(splits, emiInstalment(d.amount as Cents, months, 1)) : splits
   const parts = order.filter((id) => shown[id] !== undefined).map((id) => [id, shown[id]] as const)
-  const same = parts.length > 1 && parts.every(([, v]) => v === parts[0][1])
+  const values = parts.map(([, v]) => v)
+  // An EMI split equally reads as one amount a month even when instalment 1 doesn't divide evenly
+  // (one person a paisa more): the largest share, so nobody is told less than they pay.
+  const even =
+    parts.length > 1 && (Math.max(...values) === Math.min(...values) || (monthly && d.splitType === 'equal' && Math.max(...values) - Math.min(...values) <= 1))
   // An EMI's monthly shares drop ".00" like its other lines (formatEmiMoney).
   const money = (v: Cents) => (monthly ? formatEmiMoney(v, d.cur) : formatMoney(v, d.cur))
-  const line = same
-    ? `${money(parts[0][1])} each`
+  const line = even
+    ? `${money(Math.max(...values))} each`
     : parts
         .slice(0, 3)
         .map(([id, v]) => `${name(id)} ${money(v)}`)
         .join(' · ') + (parts.length > 3 ? ` · +${parts.length - 3}` : '')
   // "a month" goes where a narrow card won't cut it off: after "each", else in front of the list.
   if (!monthly) return line
-  return same ? `${line} a month` : `A month: ${line}`
+  return even ? `${line} a month` : `A month: ${line}`
 }
 
 /**
@@ -843,7 +847,10 @@ export function toExpense(draft: Draft, ctx: SaveCtx): { expense: Expense; remem
   if (plan) {
     if (d.cur !== group.currency) throw new Error(EMI_CURRENCY)
     const amount = emiInstalment(plan.emi.total, plan.emi.months, 1)
-    money = { amount, paidBy: reallocate(money.paidBy, amount), splits: reallocate(money.splits, amount) }
+    // Payers the person didn't touch keep what's stored: scaling them up to the total and back
+    // down can move a paisa or two between several payers (emiPayersKept).
+    const keep = !received && emiPayersKept(existing, money.paidBy, amount)
+    money = { amount, paidBy: keep && existing ? existing.paidBy : reallocate(money.paidBy, amount), splits: reallocate(money.splits, amount) }
   } else if (d.cur !== group.currency) {
     if (!d.fx) throw new Error(`Enter the ${d.cur} → ${group.currency} exchange rate`)
     const c = convertExpense(money, d.cur, group.currency, d.fx.rate)
@@ -886,6 +893,18 @@ export function toExpense(draft: Draft, ctx: SaveCtx): { expense: Expense; remem
   }
   const remember: LastSplit = { payer: d.multiPay ? undefined : d.payer, splitType: d.splitType, input: splitInput }
   return { expense, remember }
+}
+
+/**
+ * Whether an EMI template's saved payers stay exactly as stored: the form opened it with them
+ * scaled up to the total (initialDraft), and the draft still has those very amounts, for the same
+ * instalment. Scaling back down would otherwise round again and could move a paisa between payers.
+ */
+export function emiPayersKept(existing: Expense | undefined, draftPaidBy: Record<MemberId, Cents>, amount: Cents): boolean {
+  if (!existing?.emi || existing.recurringFrom || isReceived(existing) || existing.amount !== amount) return false
+  const seeded = reallocate(handlersOf(existing), existing.emi.total)
+  const ids = Object.keys(seeded)
+  return ids.length === Object.keys(draftPaidBy).length && ids.every((id) => draftPaidBy[id] === seeded[id])
 }
 
 /**

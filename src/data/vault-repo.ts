@@ -4,6 +4,7 @@ import { getVaultKey, onVaultChange } from '@/lib/vault-keys'
 import { openBytes, sealBytes, type VaultKey } from '@/lib/vault-crypto'
 import { CAPS, sealChat, sealComment, sealExpense, sealOpenItem, sealReason, sealSettlement } from '@/lib/vault-fields'
 import { openProfileCopy, sealField, sealProfileCopy } from '../../shared/vault-convert'
+import { mayHaveTokens, openOnce } from '@/lib/vault-open'
 
 /*
  * Private groups on the way in (docs/VAULT.md): every write that carries a private group's words
@@ -45,6 +46,9 @@ export function withVault(inner: Repo): Repo {
     if (vaults.has(groupId)) throw new Error(LOCKED_WRITE)
     return null
   }
+  /** An expense's description as a person reads it: a token opened with the group's key, or shown locked. */
+  const plainDescription = async (e: Pick<Expense, 'groupId' | 'description'>) =>
+    mayHaveTokens(e.description) ? await openOnce(e.groupId, e.description) : e.description
   /** A photo sealed with `k` before it leaves the phone. */
   const sealer = (k: VaultKey) => async (b: Blob) => new Blob([(await sealBytes(k, new Uint8Array(await b.arrayBuffer()))) as BlobPart], { type: 'image/jpeg' })
   // Opened photos, by group and path, until the group locks (the bytes stay sealed in Storage).
@@ -154,18 +158,22 @@ export function withVault(inner: Repo): Repo {
       const k = keyFor(e.groupId)
       return inner.saveExpense(k ? await sealExpense(k, e) : e, opts)
     },
-    saveRecurringOccurrences: async (template: Expense, occurrences: Expense[]) => {
+    saveRecurringOccurrences: async (template: Expense, occurrences: Expense[], opts?: { description?: string }) => {
       // Catch-up copies the stored template (its tokens as they are); sealing keeps tokens unchanged.
+      // An error names it by its words opened (or shown locked), never by the token.
+      const description = opts?.description ?? (await plainDescription(template))
       const k = getVaultKey(template.groupId)
-      if (!k) return inner.saveRecurringOccurrences(template, occurrences)
-      return inner.saveRecurringOccurrences(await sealExpense(k, template), await Promise.all(occurrences.map((o) => sealExpense(k, o))))
+      if (!k) return inner.saveRecurringOccurrences(template, occurrences, { description })
+      return inner.saveRecurringOccurrences(await sealExpense(k, template), await Promise.all(occurrences.map((o) => sealExpense(k, o))), { description })
     },
-    payOffEmi: async (template: Expense, occurrences: Expense[], payoff: Expense) => {
-      // Sealed like the catch-up's: the template, the instalments due and the pay-off.
+    payOffEmi: async (template: Expense, occurrences: Expense[], payoff: Expense, opts?: { description?: string }) => {
+      // Sealed like the catch-up's: the template, the instalments due and the pay-off. The screen
+      // hands over the opened template, so its description is what an error names it by.
+      const description = opts?.description ?? (await plainDescription(template))
       const k = keyFor(template.groupId)
-      if (!k) return inner.payOffEmi(template, occurrences, payoff)
+      if (!k) return inner.payOffEmi(template, occurrences, payoff, { description })
       const seal = (e: Expense) => sealExpense(k, e)
-      return inner.payOffEmi(await seal(template), await Promise.all(occurrences.map(seal)), await seal(payoff))
+      return inner.payOffEmi(await seal(template), await Promise.all(occurrences.map(seal)), await seal(payoff), { description })
     },
     flagExpense: async (group: Group, expense: Expense, reason: string) => {
       const k = keyFor(group.id)

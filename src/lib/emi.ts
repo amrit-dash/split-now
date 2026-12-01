@@ -1,7 +1,7 @@
 import type { Cents, Expense, Group, MemberId, SplitInput } from '@/types'
 import { reallocate } from './fx'
 import { todayISO } from './id'
-import { formatEmiMoney } from './money'
+import { formatEmiMoney, formatMoney } from './money'
 import { emiPart, nthOccurrence, planCatchUp } from './recurrence'
 import { allocate } from './splits'
 import { isDisputed, isTrashed, pendingApprovers } from './trust'
@@ -100,6 +100,37 @@ export function scaleSplitInput(input: SplitInput | undefined, from: Cents, to: 
 export function emiApprovalLine(e: Pick<Expense, 'emi' | 'recurringFrom'>, currency: string): string | undefined {
   if (!e.emi || e.recurringFrom) return undefined
   return `EMI · ${formatEmiMoney(e.emi.total, currency)} over ${e.emi.months} months`
+}
+
+/**
+ * The Inbox approval row's title: an EMI plan shows just its description, since the line under it
+ * (emiApprovalLine) carries the money and an instalment beside the name would be cut off on a phone.
+ */
+export function approvalRowTitle(e: Pick<Expense, 'description' | 'amount' | 'emi' | 'recurringFrom'>, currency: string): string {
+  return e.emi && !e.recurringFrom ? e.description : `${e.description} · ${formatMoney(e.amount, currency)}`
+}
+
+/** The Approve button on an expense waiting for my OK: my share, and for an EMI plan that it's monthly. */
+export function approveLabel(e: Pick<Expense, 'emi' | 'recurringFrom'>, share: Cents, currency: string): string {
+  return e.emi && !e.recurringFrom ? `Approve ${formatEmiMoney(share, currency)} a month` : `Approve ${formatMoney(share, currency)} share`
+}
+
+export const EMI_RESTORE_CHANGED = 'This instalment belongs to the plan before it was changed, so it can’t come back'
+export const EMI_RESTORE_PAID_OFF = 'This EMI was paid off after this instalment was deleted, so it can’t come back'
+
+/**
+ * Why a trashed EMI instalment can't be restored, or null when it can (anything else always can).
+ * Not once its plan's total or months changed (it was worked out for the old plan, and would make
+ * the plan add up wrong), and not once the plan was paid off (the pay-off already counted what this
+ * instalment was, so the plan would add up to more than its total). A pay-off itself only needs
+ * the plan unchanged. Without the template on this phone there is nothing to check against.
+ */
+export function emiRestoreRefusal(item: Pick<Expense, 'emi' | 'recurringFrom'> | undefined, all: Pick<Expense, 'id' | 'emi'>[]): string | null {
+  if (!item?.emi || !item.recurringFrom) return null
+  const template = all.find((e) => e.id === item.recurringFrom)
+  if (template?.emi && (template.emi.total !== item.emi.total || template.emi.months !== item.emi.months)) return EMI_RESTORE_CHANGED
+  if (!item.emi.payoff && all.some((e) => e.id === `${item.recurringFrom}_payoff`)) return EMI_RESTORE_PAID_OFF
+  return null
 }
 
 export function emiLabel(e: Pick<Expense, 'emi'>): string | undefined {

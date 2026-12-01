@@ -1190,6 +1190,7 @@ export const SECTIONS: HelpSection[] = [
       'A start date in the past adds the months already due at once.',
       '**Pay off the rest now** adds what is left as one last instalment.',
       'In a group that asks for an OK, the plan is checked on its total.',
+      'A deleted instalment can’t be restored once the plan was changed or paid off.',
     ],
     open: { label: 'Add expense', to: '/add' },
     related: ['how-emi-works', 'repeating-expenses', 'add-expense'],

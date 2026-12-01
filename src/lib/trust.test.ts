@@ -11,6 +11,7 @@ import {
   countedSettlements,
   countedExpenses,
   daysLeftInTrash,
+  editAutoApprovedFor,
   expiredTrash,
   flaggableAs,
   isDisputed,
@@ -455,6 +456,21 @@ describe('EMI approval is judged on the total', () => {
     expect(expenseEditPatch(prev, out, { keepApprovals: true }).approvals).toBeNull()
     const autoG = { ...g50, editAutoApprove: 1000 }
     expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG, 'uc').approvals).toBeUndefined()
+  })
+  it('edit auto-approve (and its activity line) is judged on the plan’s total, never for a moved plan', () => {
+    const autoG = { ...g50, editAutoApprove: 1000 }
+    const prev = emiTpl({ date: '2026-10-01', requiresApproval: true, approvals: { ub: true } })
+    // The total moves by 12 (within the 1,000 allowed): auto-approved, though instalment 1 is unchanged.
+    const small = emiTpl({ date: '2026-10-01', emi: { total: 120012, months: 12, n: 1 } })
+    expect(editAutoApprovedFor(prev, small, autoG)).toBe(false) // a new total is a moved plan
+    // Instalment 1 edited by a paisa with the same plan: the plan's total didn't change, so nothing was auto-approved.
+    const instalment = emiTpl({ date: '2026-10-01', amount: 10001, paidBy: { a: 10001 }, splits: { a: 5001, b: 5000 } })
+    expect(editAutoApprovedFor(prev, instalment, autoG)).toBe(false)
+    // The date moved with an amount change inside the allowance: never auto-approved.
+    expect(editAutoApprovedFor(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG)).toBe(false)
+    // An ordinary expense still is, on its own amount.
+    const plainPrev = exp({ amount: 60000, paidBy: { a: 60000 }, splits: { a: 30000, b: 30000 }, requiresApproval: true })
+    expect(editAutoApprovedFor(plainPrev, exp({ amount: 60500, paidBy: { a: 60500 }, splits: { a: 30250, b: 30250 } }), autoG)).toBe(true)
   })
   it('a new last date alone is not a move: copies are pinned by n <= months and the date check', () => {
     const prev = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' } })

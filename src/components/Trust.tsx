@@ -9,7 +9,7 @@ import type { ActivityEntry, Expense, Group, Settlement } from '@/types'
 import { activityHref, activityIcon, activityText, amountLabel, describeChanges, fmtAgo, isExpenseEntry, type ActivityCtx } from '@/lib/activity'
 import { canPurge, daysLeftInTrash, flagsOf, isPending, pendingApprovers, PURGE_HOLD_DAYS, purgeAllowedFor, purgeOpensAt, thresholdOf } from '@/lib/trust'
 import { formatMoney } from '@/lib/money'
-import { emiApprovalLine } from '@/lib/emi'
+import { approveLabel, emiApprovalLine } from '@/lib/emi'
 import { formatDate } from '@/lib/locale'
 import { tuning } from '../../shared/app-tuning'
 import { expenseEmoji } from '@/lib/icons'
@@ -300,7 +300,7 @@ export function TrustPanel({ group, expense: e, myMemberId }: { group: Group; ex
                   .catch(fail)
               }
             >
-              Approve {formatMoney(e.splits[myMemberId!] ?? 0, cur)} share
+              {approveLabel(e, e.splits[myMemberId!] ?? 0, cur)}
             </button>
           )}
         </div>

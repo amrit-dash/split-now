@@ -1,5 +1,5 @@
 import type { Cents, Expense, ExpenseFlag, Group, MemberId, Settlement } from '@/types'
-import { type ApprovalGroup, approvalNeeded, editApprovalOutcome, groupThreshold } from './approval'
+import { type ApprovalGroup, approvalNeeded, editApprovalOutcome, editAutoApproved, groupThreshold } from './approval'
 import { activeMembers, isRemoved } from '../../shared/members'
 import { PURGE_HOLD_DAYS, purgeHeld, purgeOpensAt, TRASH_DAYS } from '../../shared/group-trash'
 import { tuning } from '../../shared/app-tuning'
@@ -190,7 +190,21 @@ export function moneyChanged(prev: MoneyFields, next: MoneyFields) {
  * The amount an approval threshold is judged on: an EMI plan (the template) by its total, since
  * agreeing to instalment 1 is agreeing to the whole plan (owner, 1 Dec 2026). Copies use their own.
  */
-const approvalAmount = (e: Pick<Expense, 'amount' | 'emi' | 'recurringFrom'>): Cents => (e.emi && !e.recurringFrom ? e.emi.total : e.amount)
+export const approvalAmount = (e: Pick<Expense, 'amount' | 'emi' | 'recurringFrom'>): Cents => (e.emi && !e.recurringFrom ? e.emi.total : e.amount)
+
+/**
+ * Whether the group's edit auto-approve let this edit's amount change through (approvals stay,
+ * and the activity line says "Edit approved automatically"): judged on what the approval was for
+ * (approvalAmount: an EMI plan's total), and never for an EMI plan that moved, which always asks again.
+ */
+export function editAutoApprovedFor(prev: Expense, next: Expense, g: ApprovalPolicy): boolean {
+  if (emiPlanMoved(prev, next)) return false
+  return editAutoApproved({
+    group: g,
+    before: { amount: approvalAmount(prev), requiresApproval: prev.requiresApproval },
+    after: { amount: approvalAmount(next) },
+  })
+}
 const sortKeys = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)))
 
 /**
@@ -228,7 +242,7 @@ export function prepareExpenseSave(prev: Expense | undefined, next: Expense, g: 
   } else if (outcome === 'rerequest' || (outcome === 'keep' && (prev.requiresApproval || emiPlanMoved(prev, next)))) out.requiresApproval = true
   if (prev?.approvals) {
     // A moved plan always asks again, whatever edit auto-approve allows.
-    const autoApproved = outcome === 'keep' && before?.amount !== after.amount && !emiPlanMoved(prev, next)
+    const autoApproved = !!g && editAutoApprovedFor(prev, next, g)
     const kept = moneyChanged(prev, next) && !autoApproved ? (prev.approvals[editorUid] ? { [editorUid]: true as const } : undefined) : prev.approvals
     if (kept && Object.keys(kept).length) out.approvals = kept
   }

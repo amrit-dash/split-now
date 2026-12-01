@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Expense } from '@/types'
 import {
+  approvalRowTitle,
+  approveLabel,
   EMI_ENDED,
   EMI_PAYOFF_MISMATCH,
+  EMI_RESTORE_CHANGED,
+  EMI_RESTORE_PAID_OFF,
   emiApprovalLine,
   emiCanRestart,
   emiCard,
@@ -12,6 +16,7 @@ import {
   emiInstalments,
   emiLabel,
   emiProgress,
+  emiRestoreRefusal,
   emiUntil,
   payOffDraft,
   payOffFits,
@@ -362,5 +367,53 @@ describe('payOffFits', () => {
     expect(payOffFits(payoff(100, 4), { ...tpl, emi: { total: 6000000, months: 6, n: 1 } })).toBe(false)
     expect(payOffFits(payoff(100, 1), tpl)).toBe(false)
     expect(payOffFits(payoff(100, 4), { ...tpl, emi: undefined })).toBe(false)
+  })
+})
+
+describe('emiRestoreRefusal', () => {
+  const trashed = (n: number, extra: Partial<Expense> = {}) => copy(n, { deletedAt: 5, deletedBy: 'u1', ...extra })
+
+  it('lets an instalment of an unchanged, running plan come back', () => {
+    expect(emiRestoreRefusal(trashed(2), [tpl, trashed(2)])).toBeNull()
+  })
+
+  it('refuses an instalment of a plan whose total or months changed since', () => {
+    const changed = { ...tpl, emi: { total: 7200000, months: 12, n: 1 } }
+    expect(emiRestoreRefusal(trashed(2), [changed, trashed(2)])).toBe(EMI_RESTORE_CHANGED)
+    const longer = { ...tpl, emi: { total: 6000000, months: 24, n: 1 } }
+    expect(emiRestoreRefusal(trashed(2), [longer])).toBe(EMI_RESTORE_CHANGED)
+  })
+
+  it('refuses an instalment once the plan has a pay-off, in the trash or not', () => {
+    const payoff = copy(3, { id: 'e1_payoff', emi: { total: 6000000, months: 12, n: 3, payoff: true } })
+    expect(emiRestoreRefusal(trashed(2), [tpl, payoff])).toBe(EMI_RESTORE_PAID_OFF)
+    expect(emiRestoreRefusal(trashed(2), [tpl, { ...payoff, deletedAt: 9 }])).toBe(EMI_RESTORE_PAID_OFF)
+    // The pay-off itself can come back while the plan is unchanged.
+    const trashedPayoff: Expense = { ...payoff, deletedAt: 9 }
+    expect(emiRestoreRefusal(trashedPayoff, [tpl, payoff])).toBeNull()
+  })
+
+  it('lets anything that isn’t an instalment come back, and an instalment whose plan isn’t here', () => {
+    const trashedPlan: Expense = { ...tpl, deletedAt: 5 }
+    expect(emiRestoreRefusal(trashedPlan, [tpl])).toBeNull()
+    expect(emiRestoreRefusal({ emi: undefined, recurringFrom: 'e1' }, [tpl])).toBeNull()
+    expect(emiRestoreRefusal(undefined, [tpl])).toBeNull()
+    expect(emiRestoreRefusal(trashed(2), [])).toBeNull()
+  })
+})
+
+describe('approval labels', () => {
+  it('titles an EMI plan by its description only (the plan line carries the money)', () => {
+    expect(approvalRowTitle(tpl, 'INR')).toBe('iPhone 17')
+    expect(approvalRowTitle(copy(2), 'INR')).toMatch(/^iPhone 17 · .*5,000/)
+    expect(approvalRowTitle({ ...tpl, emi: undefined }, 'INR')).toMatch(/^iPhone 17 · .*5,000/)
+  })
+
+  it('names the monthly share on an EMI plan’s Approve button', () => {
+    expect(approveLabel(tpl, 166667, 'INR')).toMatch(/^Approve .*1,666\.67 a month$/)
+    // An even share drops ".00" like the plan's other lines.
+    expect(approveLabel(tpl, 250000, 'INR')).toMatch(/^Approve .*2,500 a month$/)
+    expect(approveLabel(copy(2), 250000, 'INR')).toMatch(/^Approve .*2,500\.00 share$/)
+    expect(approveLabel({ ...tpl, emi: undefined }, 250000, 'INR')).toMatch(/^Approve .*2,500\.00 share$/)
   })
 })

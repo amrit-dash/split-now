@@ -48,7 +48,7 @@ import { todayISO, uid } from '@/lib/id'
 import { formatDate } from '@/lib/locale'
 import { rateDayNote } from '@/lib/trip-rate'
 import { formatMoney } from '@/lib/money'
-import { emiApprovalLine } from '@/lib/emi'
+import { approvalRowTitle, emiApprovalLine } from '@/lib/emi'
 import type { AllPrefs } from '@/lib/push'
 import { buildExpense } from '@/lib/statement'
 import { PageHeader, Segmented } from '@/components/Misc'
@@ -482,9 +482,7 @@ function ApprovalRow({ e, d }: { e: Expense; d: GroupData }) {
           {CATEGORIES[e.category]?.emoji ?? '🧾'}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">
-            {e.description} · {formatMoney(e.amount, d.group.currency)}
-          </span>
+          <span className="block truncate font-semibold">{approvalRowTitle(e, d.group.currency)}</span>
           {/* An EMI plan is judged on its total: the OK is for the whole plan, not one instalment. */}
           {plan && <span className="block text-xs font-semibold text-brand-700 dark:text-brand-300">{plan}</span>}
           <span className="text-muted block truncate text-xs">
