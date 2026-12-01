@@ -807,7 +807,8 @@ service cloud.firestore {
                 && (!(d.get('recurringFrom', null) is string) || d.get('emi', null) == resource.data.get('emi', null)));
         }
         function isoDate(s) {
-          return s is string && s.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+          // a real month and day number (the day against the month's length is emiDateOk's job)
+          return s is string && s.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
         }
         function lastDayOf(y, m) {
           return m == 2 ? ((y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 29 : 28) : (m in [4, 6, 9, 11] ? 30 : 31);
@@ -851,9 +852,11 @@ service cloud.firestore {
             : emiPlanOk(d, tpl) && d.emi.n >= 2
               && tpl.get('recurrence', null) != null
               && (isPayoff(d)
-                // what's left after n - 1 instalments of at least floor(total / months) each
+                // the pay-off ends the plan: the same batch clears the template's schedule; and it
+                // is at most what's left after n - 1 instalments of at least floor(total / months)
                 // (amount + (n - 1) * floor(total / months) <= total, times months to stay in ints)
-                ? d.amount * tpl.emi.months + (d.emi.n - 1) * (tpl.emi.total - tpl.emi.total % tpl.emi.months) <= tpl.emi.total * tpl.emi.months
+                ? (getAfter(/databases/$(database)/documents/groups/$(groupId)/expenses/$(d.recurringFrom)).data.get('recurrence', null) == null
+                    && d.amount * tpl.emi.months + (d.emi.n - 1) * (tpl.emi.total - tpl.emi.total % tpl.emi.months) <= tpl.emi.total * tpl.emi.months)
                 : (isoDate(d.date) && expenseId == d.recurringFrom + '_' + d.date
                     && d.emi.n <= d.emi.months
                     && emiDateOk(d, tpl)
@@ -865,6 +868,21 @@ service cloud.firestore {
         // What an approval threshold is judged on: an EMI plan (the template) by its total, since
         // agreeing to instalment 1 is agreeing to the plan (src/lib/trust.ts approvalAmount);
         // validEmi keeps that total at least the template's own amount.
+        // An EMI plan (the template) moved: its start date, total, months or last date changed, or
+        // it became an EMI. Instalments are dated from the template, so moving it back would let
+        // a fresh set of instalments in on the old OK: it counts as a money change (approvals
+        // reset, the mark is required above the threshold; src/lib/trust.ts emiPlanMoved).
+        // Clearing the schedule (Stop, the pay-off) is not a move.
+        function emiPlanMoved(before, after) {
+          let beforeRec = before.get('recurrence', null);
+          let afterRec = after.get('recurrence', null);
+          return 'emi' in after && !(after.get('recurringFrom', null) is string)
+            && (after.get('date', null) != before.get('date', null)
+                || !('emi' in before)
+                || after.emi.total != before.emi.get('total', null)
+                || after.emi.months != before.emi.get('months', null)
+                || (afterRec != null && afterRec.get('until', null) != (beforeRec == null ? null : beforeRec.get('until', null))));
+        }
         function approvalAmountOf(d) {
           return 'emi' in d && !(d.get('recurringFrom', null) is string) ? d.emi.total : d.amount;
         }
@@ -941,48 +959,46 @@ service cloud.firestore {
             && (request.method == 'create' || d.get('kind', null) == resource.data.get('kind', null));
         }
         // With group.requireApproval, an expense above its threshold (approvalThresholdOf) must
-        // carry requiresApproval when created or when its amount changes; an EMI plan is judged on
-        // its total. A new EMI instalment or pay-off inherits the plan's OK instead of asking again.
+        // carry requiresApproval when created; an EMI plan is judged on its total. A new EMI
+        // instalment or pay-off inherits the plan's OK instead of asking again.
         function approvalFlagOk() {
           let d = request.resource.data;
-          return (request.method == 'create' && 'emi' in d && d.get('recurringFrom', null) is string)
-            || !(approvalNeeded(groupDoc(groupId).data, approvalAmountOf(d))
-                 && (request.method == 'create' || approvalAmountOf(d) != approvalAmountOf(resource.data)))
+          return ('emi' in d && d.get('recurringFrom', null) is string)
+            || !approvalNeeded(groupDoc(groupId).data, approvalAmountOf(d))
             || d.get('requiresApproval', false) == true;
         }
-        // A normal edit can't touch anyone's flag or the trash fields, and may only remove
-        // approvals (the app clears them when the money changes); approving is its own write
-        // (isFlagOrApproval). It may drop requiresApproval only when the new amount no longer
-        // needs approval (at or below the threshold, or the group turned approval off): the
-        // expense then counts at once.
-        function trustFieldsKept() {
-          let before = resource.data;
-          let after = request.resource.data;
-          let approvals = after.get('approvals', {}).diff(before.get('approvals', {}));
-          return !after.diff(before).affectedKeys().hasAny(['dispute', 'deletedAt', 'deletedBy'])
-            && approvals.changedKeys().size() == 0
-            && approvals.addedKeys().size() == 0
-            && (before.get('requiresApproval', false) != true || after.get('requiresApproval', false) == true
-                || !approvalNeeded(groupDoc(groupId).data, approvalAmountOf(after)));
-        }
-        // An amount change that still needs approval asks everyone again: approvals are reset to
-        // at most the editor's own. Except when the group has edit auto-approve and the expense
-        // was already marked: a change of at most editAutoApprove (either direction) keeps the
-        // approvals and the mark as they are.
-        function withinEditAutoApprove(g, before, after) {
-          return 'editAutoApprove' in g
-            && before.get('requiresApproval', false) == true
-            && approvalAmountOf(after) - approvalAmountOf(before) <= g.editAutoApprove
-            && approvalAmountOf(before) - approvalAmountOf(after) <= g.editAutoApprove;
-        }
-        function approvalsResetOk() {
+        // An edit's approval checks, worked out once (an EMI template's edit is near the rules'
+        // 1000-expression limit otherwise):
+        //  - it can't touch anyone's flag or the trash fields, and may only remove approvals (the
+        //    app clears them when the money changes); approving is its own write (isFlagOrApproval);
+        //  - a money change (the amount, an EMI plan's total, or a moved plan: emiPlanMoved) that
+        //    needs approval must carry requiresApproval, which may be dropped only when the new
+        //    amount no longer needs approval (at or below the threshold, or approval turned off);
+        //  - such a change asks everyone again: approvals are reset to at most the editor's own,
+        //    except when the group has edit auto-approve and the expense was already marked: an
+        //    amount change of at most editAutoApprove (either direction, never a moved plan) keeps
+        //    the approvals and the mark as they are.
+        function approvalEditOk() {
           let g = groupDoc(groupId).data;
           let before = resource.data;
           let after = request.resource.data;
-          return (after.amount == before.amount && approvalAmountOf(after) == approvalAmountOf(before))
-            || !approvalNeeded(g, approvalAmountOf(after))
-            || withinEditAutoApprove(g, before, after)
-            || after.get('approvals', {}).keys().hasOnly([uid()]);
+          let approvals = after.get('approvals', {}).diff(before.get('approvals', {}));
+          let amountBefore = approvalAmountOf(before);
+          let amountAfter = approvalAmountOf(after);
+          let moved = emiPlanMoved(before, after);
+          let needed = approvalNeeded(g, amountAfter);
+          let marked = after.get('requiresApproval', false) == true;
+          let wasMarked = before.get('requiresApproval', false) == true;
+          return !after.diff(before).affectedKeys().hasAny(['dispute', 'deletedAt', 'deletedBy'])
+            && approvals.changedKeys().size() == 0
+            && approvals.addedKeys().size() == 0
+            && (!needed || marked || (amountAfter == amountBefore && !moved))
+            && (!wasMarked || marked || !needed)
+            && (!needed
+                || (after.amount == before.amount && amountAfter == amountBefore && !moved)
+                || ('editAutoApprove' in g && wasMarked && !moved
+                    && amountAfter - amountBefore <= g.editAutoApprove && amountBefore - amountAfter <= g.editAutoApprove)
+                || after.get('approvals', {}).keys().hasOnly([uid()]));
         }
         // Flag / resolve / approve: only the caller's own key in `dispute` and `approvals`,
         // and nothing else in the document.
@@ -1027,7 +1043,7 @@ service cloud.firestore {
         allow create: if isGroupMember(groupId) && writesOpen() && groupLive(groupId) && validExpense() && noTrustFieldsOnCreate() && approvalFlagOk()
           && !('updatedBy' in request.resource.data);
         allow update: if isGroupMember(groupId) && writesOpen() && groupLive(groupId)
-          && ((validExpense() && trustFieldsKept() && approvalFlagOk() && approvalsResetOk() && editorRecorded()) || isTrashChange() || isFlagOrApproval());
+          && ((validExpense() && approvalEditOk() && editorRecorded()) || isTrashChange() || isFlagOrApproval());
         allow delete: if isGroupMember(groupId) && writesOpen() && canPurge();
 
         // Comment thread on an expense. Comments are immutable; only the author can

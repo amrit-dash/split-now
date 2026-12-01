@@ -16,7 +16,9 @@ import {
   isDisputed,
   isPending,
   liveItems,
+  emiPlanMoved,
   expenseEditPatch,
+  moneyChanged,
   needsApproval,
   pendingApprovers,
   prepareExpenseSave,
@@ -410,5 +412,38 @@ describe('EMI approval is judged on the total', () => {
   it('an edit that brings the total under the threshold clears the mark', () => {
     const prev = emiTpl({ requiresApproval: true })
     expect(prepareExpenseSave(prev, emiTpl({ emi: { total: 40000, months: 12, n: 1 } }), g50, 'ua').requiresApproval).toBeUndefined()
+  })
+  it('moving the plan (its date or last date) asks for the OK again, as a money change', () => {
+    const prev = emiTpl({ date: '2026-10-01', requiresApproval: true, approvals: { ub: true, ua: true } })
+    const moved = emiTpl({ date: '2025-10-01' })
+    expect(emiPlanMoved(prev, moved)).toBe(true)
+    expect(moneyChanged(prev, moved)).toBe(true)
+    const out = prepareExpenseSave(prev, moved, g50, 'uc')
+    expect(out.requiresApproval).toBe(true)
+    expect(out.approvals).toBeUndefined()
+    // the editor's own approval stays, as for any money edit
+    expect(prepareExpenseSave(prev, moved, g50, 'ua').approvals).toEqual({ ua: true })
+    expect(expenseEditPatch(prev, out).approvals).toBeNull()
+    // even when edit auto-approve would keep the approvals for an amount change this small
+    expect(expenseEditPatch(prev, out, { keepApprovals: true }).approvals).toBeNull()
+    const autoG = { ...g50, editAutoApprove: 1000 }
+    expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01', amount: 10001, paidBy: { a: 10001 } }), autoG, 'uc').approvals).toBeUndefined()
+    // a new last date moves it too
+    const until = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2028-09-01' } })
+    expect(emiPlanMoved(prev, until)).toBe(true)
+  })
+  it('a moved plan above the threshold is marked even if it was not before', () => {
+    const prev = emiTpl({ date: '2026-10-01' })
+    expect(prepareExpenseSave(prev, emiTpl({ date: '2025-10-01' }), g50, 'ua').requiresApproval).toBe(true)
+  })
+  it('stopping, paying off or describing a plan, or moving an instalment or an ordinary repeat, is not a move', () => {
+    const prev = emiTpl({ date: '2026-10-01', recurrence: { freq: 'monthly', nextDate: '2026-11-01', until: '2027-09-01' } })
+    expect(emiPlanMoved(prev, { ...prev, recurrence: undefined })).toBe(false)
+    expect(emiPlanMoved(prev, { ...prev, recurrence: { freq: 'monthly', nextDate: '2027-01-01', until: '2027-09-01' } })).toBe(false)
+    expect(emiPlanMoved(prev, { ...prev, description: 'Phone' } as Expense)).toBe(false)
+    expect(emiPlanMoved({ ...prev, recurringFrom: 'e' }, { ...prev, recurringFrom: 'e', date: '2026-12-01' })).toBe(false)
+    expect(emiPlanMoved({ ...prev, emi: undefined }, { ...prev, emi: undefined, date: '2025-10-01' })).toBe(false)
+    const plain = exp({ approvals: { ub: true }, requiresApproval: true })
+    expect(prepareExpenseSave(plain, exp({ date: '2025-01-01' }), group, 'ua').approvals).toEqual({ ub: true })
   })
 })

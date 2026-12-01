@@ -161,13 +161,30 @@ export function flaggableAs(e: Pick<Expense, 'paidBy' | 'splits'>, g: Pick<Group
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-type MoneyFields = Pick<Expense, 'amount' | 'paidBy' | 'splits' | 'emi'>
-/** Who pays/owes what changed, or an EMI's plan (approvals given for the old numbers no longer apply). */
+type PlanFields = Pick<Expense, 'date' | 'emi' | 'recurrence' | 'recurringFrom'>
+type MoneyFields = Pick<Expense, 'amount' | 'paidBy' | 'splits'> & Partial<PlanFields>
+/**
+ * An EMI plan (the template) moved: its start date, total, months or last date changed, or it
+ * became an EMI. Its instalments are dated from the template, so moving the date back would let
+ * a whole new set of instalments in on the old OK; the rules treat it as a money change
+ * (firestore.rules emiPlanMoved). Clearing the schedule (Stop, the pay-off) is not a move.
+ */
+export function emiPlanMoved(prev: Partial<PlanFields>, next: Partial<PlanFields>): boolean {
+  if (!next.emi || next.recurringFrom) return false
+  return (
+    prev.date !== next.date ||
+    prev.emi?.total !== next.emi.total ||
+    prev.emi?.months !== next.emi.months ||
+    (!!next.recurrence && (next.recurrence.until ?? null) !== (prev.recurrence?.until ?? null))
+  )
+}
+/** Who pays/owes what changed, or an EMI's plan moved (approvals given for the old numbers no longer apply). */
 export function moneyChanged(prev: MoneyFields, next: MoneyFields) {
   return (
     prev.amount !== next.amount ||
     prev.emi?.total !== next.emi?.total ||
     prev.emi?.months !== next.emi?.months ||
+    emiPlanMoved(prev, next) ||
     !same(sortKeys(prev.paidBy), sortKeys(next.paidBy)) ||
     !same(sortKeys(prev.splits), sortKeys(next.splits))
   )
@@ -186,9 +203,11 @@ const sortKeys = (r: Record<string, number>) => Object.fromEntries(Object.entrie
  *  - requiresApproval is set on create above the threshold (an EMI plan judged on its total,
  *    approvalAmount); on an edit it follows
  *    editApprovalOutcome (src/lib/approval.ts): 'clear' drops it (at or below the threshold, or
- *    approval off: the expense counts at once), 'keep' leaves it as it was, 'rerequest' sets it,
- *  - approvals survive unless the money changed (then only the editor's own stays), except
- *    after an amount change the group's edit auto-approve let through ('keep'): all stay,
+ *    approval off: the expense counts at once), 'keep' leaves it as it was (or sets it for an
+ *    EMI plan that moved, emiPlanMoved), 'rerequest' sets it,
+ *  - approvals survive unless the money changed or an EMI plan moved (then only the editor's own
+ *    stays), except after an amount change the group's edit auto-approve let through ('keep'):
+ *    all stay (never for a moved plan),
  *  - `g` undefined means the group isn't known on this device yet: nothing is cleared then,
  *    since the rules would refuse dropping the mark if the group still asks for it.
  */
@@ -209,9 +228,10 @@ export function prepareExpenseSave(prev: Expense | undefined, next: Expense, g: 
     if (prev?.requiresApproval) out.requiresApproval = true
   } else if (!prev) {
     if (needsApproval(g, after.amount)) out.requiresApproval = true
-  } else if (outcome === 'rerequest' || (outcome === 'keep' && prev.requiresApproval)) out.requiresApproval = true
+  } else if (outcome === 'rerequest' || (outcome === 'keep' && (prev.requiresApproval || emiPlanMoved(prev, next)))) out.requiresApproval = true
   if (prev?.approvals) {
-    const autoApproved = outcome === 'keep' && before?.amount !== after.amount
+    // A moved plan always asks again, whatever edit auto-approve allows.
+    const autoApproved = outcome === 'keep' && before?.amount !== after.amount && !emiPlanMoved(prev, next)
     const kept = moneyChanged(prev, next) && !autoApproved ? (prev.approvals[editorUid] ? { [editorUid]: true as const } : undefined) : prev.approvals
     if (kept && Object.keys(kept).length) out.approvals = kept
   }
@@ -256,7 +276,8 @@ export function expenseEditPatch(prev: Expense, next: Expense, opts: { keepAppro
     else set[k] = b[k]
   }
   const out: ExpenseEditPatch = { set, unset }
-  if (moneyChanged(prev, next) && !opts.keepApprovals) out.approvals = next.approvals && Object.keys(next.approvals).length ? next.approvals : null
+  if (moneyChanged(prev, next) && (!opts.keepApprovals || emiPlanMoved(prev, next)))
+    out.approvals = next.approvals && Object.keys(next.approvals).length ? next.approvals : null
   return out
 }
 

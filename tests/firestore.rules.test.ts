@@ -456,7 +456,14 @@ describe('EMI', () => {
         emi: { total: 60000, months: 12, n: 4, payoff: true },
         ...extra,
       })
-      const write = (data: Record<string, unknown>) => setDoc(doc(db('bob'), 'groups/g1/expenses/e1_payoff'), data)
+      // the real pay-off batch: the pay-off, and the template's schedule cleared by whoever taps it
+      const write = (data: Record<string, unknown>) => {
+        const fs = db('bob')
+        const batch = writeBatch(fs)
+        batch.set(doc(fs, 'groups/g1/expenses/e1_payoff'), data)
+        batch.update(doc(fs, 'groups/g1/expenses/e1'), { recurrence: deleteField(), updatedBy: 'bob' })
+        return batch.commit()
+      }
       // still waiting for its OK
       await seed({ ...tpl, requiresApproval: true })
       await assertFails(write(payoff()))
@@ -474,7 +481,39 @@ describe('EMI', () => {
       await assertFails(write(payoff({ amount: 45001 })))
       await assertFails(write(payoff({ emi: { total: 120000, months: 12, n: 4, payoff: true } })))
       await assertFails(write(payoff({ emi: { total: 60000, months: 12, n: 1, payoff: true } })))
+      // on its own, without ending the schedule, it is refused: the plan would keep adding instalments
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_payoff'), payoff()))
       await assertSucceeds(write(payoff({ amount: 45000 })))
+    })
+
+    it('moving an approved plan asks for its OK again, and no instalments come meanwhile', async () => {
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      const e1 = doc(db('alice'), 'groups/g1/expenses/e1')
+      // a year earlier: a fresh set of instalments would be due, so the old OK can't stay
+      await assertFails(updateDoc(e1, { date: '2025-01-05', recurrence: { freq: 'monthly', nextDate: '2025-02-05' }, updatedBy: 'alice' }))
+      // nor can a new last date or a new total within edit auto-approve keep it
+      await assertFails(updateDoc(e1, { recurrence: { freq: 'monthly', nextDate: '2026-02-05', until: '2027-12-05' }, updatedBy: 'alice' }))
+      await assertSucceeds(
+        updateDoc(e1, { date: '2025-01-05', recurrence: { freq: 'monthly', nextDate: '2025-02-05' }, approvals: deleteField(), updatedBy: 'alice' }),
+      )
+      // pending again: no instalment for the new schedule
+      await assertFails(setDoc(doc(db('bob'), 'groups/g1/expenses/e1_2025-02-05'), copyOf(2, '2025-02-05')))
+      // advancing the schedule (catch-up) or stopping it is not a move
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      await assertSucceeds(updateDoc(doc(db('bob'), 'groups/g1/expenses/e1'), { recurrence: { freq: 'monthly', nextDate: '2026-03-05' } }))
+      await assertSucceeds(updateDoc(e1, { recurrence: deleteField(), updatedBy: 'alice' }))
+    })
+
+    it('a moved plan above the threshold must carry the mark, and edit auto-approve does not cover a move', async () => {
+      // approval was turned on after the plan was added
+      await seed(tpl)
+      const e1 = doc(db('alice'), 'groups/g1/expenses/e1')
+      await assertFails(updateDoc(e1, { date: '2025-01-05', updatedBy: 'alice' }))
+      await assertSucceeds(updateDoc(e1, { date: '2025-01-05', requiresApproval: true, updatedBy: 'alice' }))
+      await withGroup({ requireApproval: true, editAutoApprove: 100000 })
+      await seed({ ...tpl, requiresApproval: true, approvals: { bob: true } })
+      await assertFails(updateDoc(e1, { emi: { total: 60012, months: 12, n: 1 }, updatedBy: 'alice' }))
+      await assertSucceeds(updateDoc(e1, { emi: { total: 60012, months: 12, n: 1 }, approvals: deleteField(), updatedBy: 'alice' }))
     })
 
     it('a plan’s link and a copy’s plan never change on an edit', async () => {
@@ -500,6 +539,11 @@ describe('EMI', () => {
         // a suffix that isn't a date
         await assertFails(put('e1_abc', { ...copyOf(2, 'abc') }))
         await assertFails(put('e1_2026-2-5', { ...copyOf(2, '2026-2-5') }))
+        // month aliases (14 is February of the next year, 00 December of the last)
+        await assertFails(put('e1_2025-14-05', copyOf(2, '2025-14-05')))
+        await assertFails(put('e1_2027-00-05', copyOf(12, '2027-00-05')))
+        await assertFails(put('e1_2026-00-05', copyOf(2, '2026-00-05')))
+        await assertFails(put('e1_2026-02-35', copyOf(2, '2026-02-35')))
         // the wrong n for the date
         await assertFails(put('e1_2026-02-05', copyOf(3, '2026-02-05')))
         await assertFails(put('e1_2026-03-05', copyOf(2, '2026-03-05')))
