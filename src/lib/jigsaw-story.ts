@@ -49,14 +49,17 @@ export const JIGSAW_PAID_BEFORE = JIGSAW_BEATS.find((b) => b.payoff)?.placed ?? 
  * rest of `glide.ms`. Pay off: the pill turns into the button at `payoff.text`, is pressed at
  * `payoff.press`, and the pieces left start dropping in at `payoff.first`, `payoff.step` apart, each
  * clicking `payoff.click` after it starts. Paid off: the pill turns at `paidOff.text` and the shimmer
- * sweeps once from `paidOff.shimmer`. `pill` is the pill's crossfade.
+ * sweeps once from `paidOff.shimmer`. `pill` is the pill's colour crossfade; its words, the chip's
+ * and the amounts change in `words.out` + `words.in` (`tick` in all).
  */
 export const JIGSAW_MS = {
   glide: { at: { 1: 300, 2: 300, 3: 1300 } as Readonly<Record<number, number>>, click: 600, ms: 800 },
   payoff: { text: 150, press: 600, pressMs: 240, first: 950, step: 45, click: 240, ms: 320 },
   paidOff: { text: 100, shimmer: 350, shimmerMs: 850 },
   pill: 240,
-  tick: 220,
+  /** words change in two steps: the old ones leave (`out`), then the new ones arrive (`in`) */
+  words: { out: 90, in: 140 },
+  tick: 230,
 } as const
 
 /** Where piece `n` (1-based) sits: filled from the bottom row up, left to right, so the fridge is built like a stack. */

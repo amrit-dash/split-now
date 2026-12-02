@@ -2235,23 +2235,11 @@ function Piece({ n, id, style, whole }: { n: number; id: (name: string) => strin
 }
 
 /**
- * Text that crossfades from `prev` when it changes (each change remounts it by `key`): both stay in
- * place, one fading out as the other fades in, so the line is never empty.
+ * Text that changes from `prev` in two steps (each change remounts it by `key`): the old words drift
+ * up 3 px and fade, then the new ones rise 3 px into place, so only one line is ever read at a time.
  * Still, or unchanged, it just shows.
  */
-function Swap({
-  text,
-  prev,
-  ms,
-  className = '',
-  prevClassName = className,
-}: {
-  text: string
-  prev?: string
-  ms: number
-  className?: string
-  prevClassName?: string
-}) {
+function Swap({ text, prev, className = '', prevClassName = className }: { text: string; prev?: string; className?: string; prevClassName?: string }) {
   const changed = prev !== undefined && prev !== text
   return (
     <>
@@ -2259,7 +2247,7 @@ function Swap({
         <span
           key={`o${text}`}
           className={`absolute inset-0 flex items-center justify-center ${prevClassName}`}
-          style={{ opacity: 0, animation: `sx-out ${ms}ms linear both` }}
+          style={{ opacity: 0, transform: 'translateY(-3px)', animation: `jig-word-out ${JIGSAW_MS.words.out}ms cubic-bezier(0.23, 1, 0.32, 1) both` }}
         >
           {prev}
         </span>
@@ -2267,7 +2255,15 @@ function Swap({
       <span
         key={`i${text}`}
         className={`absolute inset-0 flex items-center justify-center ${className}`}
-        style={changed ? ({ '--from-o': 0, animation: `hm-from ${ms}ms linear both` } as CSSProperties) : undefined}
+        style={
+          changed
+            ? ({
+                '--from': 'translateY(3px)',
+                '--from-o': 0,
+                animation: `hm-from ${JIGSAW_MS.words.in}ms cubic-bezier(0.23, 1, 0.32, 1) ${JIGSAW_MS.words.out}ms both`,
+              } as CSSProperties)
+            : undefined
+        }
       >
         {text}
       </span>
@@ -2313,7 +2309,7 @@ const Jigsaw: View = ({ beat, still }) => {
           />
         )}
         <div className="absolute inset-0 whitespace-nowrap text-[11px] font-bold tabular-nums leading-none" data-text>
-          <Swap text={f.pill.text} prev={p?.pill.text} ms={M.pill} className={PILL_TEXT[f.pill.kind]} prevClassName={p ? PILL_TEXT[p.pill.kind] : undefined} />
+          <Swap text={f.pill.text} prev={p?.pill.text} className={PILL_TEXT[f.pill.kind]} prevClassName={p ? PILL_TEXT[p.pill.kind] : undefined} />
         </div>
       </div>
       {/* the empty fridge: a soft dashed outline with its cuts, so the picture is never blank */}
@@ -2380,14 +2376,13 @@ const Jigsaw: View = ({ beat, still }) => {
         style={{ left: JIG.chip.x - JIG.chip.w / 2, top: JIG.chip.y - JIG.chip.h / 2, width: JIG.chip.w, height: JIG.chip.h }}
         data-part="chip"
       >
-        <div className="absolute inset-x-0 top-[6px] h-[13px]">
-          <Swap text={f.chip.month} prev={p?.chip.month} ms={M.tick} className="text-[13px] font-extrabold leading-none text-brand-700 dark:text-brand-200" />
+        <div className="absolute inset-x-0 top-[6px] h-[13px]" data-text>
+          <Swap text={f.chip.month} prev={p?.chip.month} className="text-[13px] font-extrabold leading-none text-brand-700 dark:text-brand-200" />
         </div>
-        <div className="absolute inset-x-0 bottom-[6px] h-[9px]">
+        <div className="absolute inset-x-0 bottom-[6px] h-[9px]" data-text>
           <Swap
             text={f.chip.sub}
             prev={p?.chip.sub}
-            ms={M.tick}
             className="whitespace-nowrap text-[7.5px] font-bold uppercase leading-none tracking-[0.12em] text-slate-500 dark:text-slate-400"
           />
         </div>
@@ -2413,7 +2408,6 @@ const Jigsaw: View = ({ beat, still }) => {
               <Swap
                 text={text}
                 prev={was}
-                ms={M.tick}
                 className={`whitespace-nowrap text-[11px] font-bold tabular-nums leading-none ${who.payer ? 'text-brand-700 dark:text-brand-200' : 'text-slate-600 dark:text-slate-300'}`}
               />
             </div>

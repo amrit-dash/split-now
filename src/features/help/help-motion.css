@@ -380,6 +380,14 @@
   }
 }
 
+/* Words leaving: they drift up a touch as they fade (the new ones then rise in with hm-from). */
+@keyframes jig-word-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Pay off the rest now being pressed: a short dip and back, no shrinking. */
 @keyframes jig-press {
   45% {
