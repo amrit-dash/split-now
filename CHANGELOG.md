@@ -6,6 +6,8 @@ Release (`.github/workflows/release.yml`). Fixes are x.y.Z, new features x.Y.0, 
 
 ## Unreleased
 
+## 10.0.1 — December 2026
+
 - Help: How EMIs work is now a fridge built one jigsaw piece a month, with amounts that add up as the months go by. Before, a phone's battery showed a rounded share each month instead of a running total, and its percent ran ahead of the picture. Both EMI sections now have a puzzle-piece icon, and Pay for something in EMIs walks through a ₹36,000 fridge to match.
 
 ## 10.0.0 — December 2026

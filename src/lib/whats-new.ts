@@ -24,6 +24,11 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: '10.0.1',
+    date: 'December 2026',
+    items: [{ text: 'How EMIs work is now a fridge built one jigsaw piece a month, with amounts that add up', section: 'how-emi-works' }],
+  },
+  {
     version: '10.0.0',
     date: 'December 2026',
     items: [
