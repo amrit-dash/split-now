@@ -279,8 +279,6 @@ const FEATURE = {
   archive: 'archive',
   arrowBack: 'card-recive',
   badge: 'user-id',
-  /* EMIs (Help's How EMIs work and Pay for something in EMIs): a battery half charged, a plan paid a bar at a time; the bolt is Quick add's */
-  battery: 'battery-half',
   bell: 'bell',
   bellRinging: 'bell-bing',
   bellSlash: 'bell-off',
@@ -343,6 +341,8 @@ const FEATURE = {
   plant: 'leaf',
   plugs: 'plug-circle',
   prohibit: 'forbidden-circle',
+  /* EMIs (Help's How EMIs work and Pay for something in EMIs): a jigsaw piece, a big buy paid a piece a month. Solar has no puzzle, so it is Fluent's, two-tone like Live table's */
+  puzzle: 'fluent:puzzle-piece',
   pushPin: 'pin',
   question: 'question-circle',
   receipt: 'bill-list',

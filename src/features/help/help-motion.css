@@ -343,42 +343,65 @@
 }
 
 /*
- * How EMIs work: a phone charging one bar a month (Story.tsx `Charge`). Each ends on the element's
- * own style, so the still picture is the finished frame.
+ * How EMIs work: a fridge built one jigsaw piece a month (Story.tsx `Jigsaw`). Each ends on the
+ * element's own style, so the still picture is the finished frame. The piece's click (75%) is where
+ * src/lib/jigsaw-story.ts ticks the amounts: keep the two in step (JIGSAW_MS glide and payoff).
  */
 
-/* The fast-charge bolt on Pay off the rest now: it flashes in, holds while the bars fill, and fades. */
-@keyframes charge-bolt {
+/* A month's piece: fades in just above you, glides to its slot, clicks in a touch big and settles. */
+@keyframes jig-glide {
   0% {
     opacity: 0;
-    transform: scale(0.7);
+    transform: translate(var(--dx), var(--dy)) scale(0.96);
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.25, 1);
   }
-  18% {
+  14% {
     opacity: 1;
-    transform: scale(1.08);
   }
-  30%,
+  75% {
+    transform: translate(0, 0) scale(1.04);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+/* Pay off's pieces: each drops the last few px into its slot and settles the same way. */
+@keyframes jig-snap {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  40% {
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(0) scale(1.04);
+    animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+/* Words leaving: they drift up a touch as they fade (the new ones then rise in with hm-from). */
+@keyframes jig-word-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Pay off the rest now being pressed: a short dip and back, no shrinking. */
+@keyframes jig-press {
+  45% {
+    transform: translateY(1.5px);
+  }
+}
+
+/* Paid off: one light sweep across the fridge. */
+@keyframes jig-shine {
+  0% {
+    opacity: 1;
+    transform: translateX(-56px) skewX(-16deg);
+  }
   80% {
     opacity: 1;
-    transform: scale(1);
-  }
-}
-
-/* Pay off the rest now being pressed: a short dip and back. */
-@keyframes charge-press {
-  45% {
-    transform: scale(0.92);
-  }
-}
-
-/* A soft glow round the phone as a bar charges, and once it is full. */
-@keyframes charge-glow {
-  0% {
-    opacity: 0;
-    transform: scale(0.9);
-  }
-  35% {
-    opacity: 1;
-    transform: scale(1);
   }
 }

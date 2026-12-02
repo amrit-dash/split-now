@@ -46,15 +46,6 @@ const art: Record<UiIconName, ReactElement> = {
       </g>
     </>
   ),
-  battery: (
-    <>
-      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
-        <path d="M2 12c0-3.8 0-5.7 1.2-6.8C4.3 4 6.2 4 10 4h1.5c3.8 0 5.7 0 6.8 1.2 1.2 1.1 1.2 3 1.2 6.8s0 5.7-1.2 6.8c-1.1 1.2-3 1.2-6.8 1.2H10c-3.8 0-5.7 0-6.8-1.2C2 17.7 2 15.8 2 12Z" />
-        <path d="M7 9s.5.9.5 3-.5 3-.5 3" />
-        <path d="M10.5 9s.5.9.5 3-.5 3-.5 3m9.5-5q1.4 0 1.7.3.4.4.3 1.7 0 1.4-.3 1.7-.4.4-1.7.3z" opacity=".5" />
-      </g>
-    </>
-  ),
   bell: (
     <>
       <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5">
@@ -614,6 +605,19 @@ const art: Record<UiIconName, ReactElement> = {
         <path d="m18.5 5.5-13 13" opacity=".5" />
         <circle cx="12" cy="12" r="10" />
       </g>
+    </>
+  ),
+  puzzle: (
+    <>
+      <path
+        fill="currentColor"
+        d="M13 2a2.5 2.5 0 0 1 2.5 2.5V5H19a1 1 0 0 1 1 1v3.5h-1.5a2.5 2.5 0 0 0-2.5 2.3v.2a2.5 2.5 0 0 0 2.3 2.5H20V18a1 1 0 0 1-1 1h-3.5v.5a2.5 2.5 0 1 1-5 0V19H7a1 1 0 0 1-1-1v-3.5h-.5a2.5 2.5 0 0 1 0-5H6V6a1 1 0 0 1 1-1h3.5v-.5A2.5 2.5 0 0 1 13 2"
+        opacity=".5"
+      />
+      <path
+        fill="currentColor"
+        d="M13 2a3 3 0 0 1 3 2.8V5h2.3q1.3 0 1.7 1.5v4h-2a1.5 1.5 0 0 0-1.5 1.2v.3a1.5 1.5 0 0 0 1.2 1.5H20v3.8a2 2 0 0 1-1.6 1.7H16v.2a3 3 0 0 1-2.6 2.8H13a3 3 0 0 1-3-2.8V19H7.8A2 2 0 0 1 6 17.5V15h-.2A3 3 0 0 1 3 12.4V12a3 3 0 0 1 2.8-3H6V6.8Q6 5.3 7.5 5H10v-.2A3 3 0 0 1 12.6 2h.2zm0 1.5a1.5 1.5 0 0 0-1.5 1.4v1.6H7.8l-.3.2v3.8H6a1.5 1.5 0 0 0-.1 3h1.6v3.8l.2.2h3.8V19a1.5 1.5 0 0 0 3 .1v-1.6h3.7l.3-.2V15h-.7a3 3 0 0 1-2.8-2.8v-.4A3 3 0 0 1 17.8 9h.7V6.8l-.1-.3h-3.9V5A1.5 1.5 0 0 0 13 3.5"
+      />
     </>
   ),
   pushPin: (

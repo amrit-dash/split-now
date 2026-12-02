@@ -2,21 +2,20 @@ import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { AdvancedRocketIcon, SimpleModeIcon } from '@/components/icons'
 import { ProPill, ProRing } from '@/components/ProBadge'
 import {
-  CHARGE_BEATS,
-  CHARGE_MS,
-  CHARGE_STORY,
-  chargeLights,
-  chargeMonth,
-  chargePages,
-  chargePayoffBar,
-  chargePercentLabel,
-  chargePill,
-  chargePrice,
-  chargeRupees,
-  chargeSegment,
-  chargeTag,
-  chargesAt,
-} from '@/lib/charge-story'
+  JIGSAW_BEATS,
+  JIGSAW_MS,
+  JIGSAW_STORY,
+  type JigsawPill,
+  jigsawEvents,
+  jigsawFrame,
+  jigsawOwesLabel,
+  jigsawPaidLabel,
+  jigsawPiece,
+  jigsawPieceAt,
+  jigsawPiecePath,
+  jigsawSlot,
+  jigsawTabReach,
+} from '@/lib/jigsaw-story'
 import type { StoryKind } from '@/lib/help'
 import './help-motion.css'
 
@@ -2081,107 +2080,341 @@ const Pro: View = ({ beat }) => {
   )
 }
 
-// ---- How EMIs work: a phone charging one bar a month ------------------------------------------------
+// ---- How EMIs work: a fridge built one jigsaw piece a month ----------------------------------------
 
 /*
- * An EMI is charging a phone: the ₹60,000 phone has a battery of 12 bars, one instalment each.
- * Each month you (Asha, the payer) pay the instalment: your coin goes into the phone, one bar
- * charges with a soft spring, and a small tag drops to Ravi and Meera with the share each owes you.
- * The calendar turns and the line says how much is left. Pay off the rest now is a fast charge: a
- * bolt, your bigger coin, every bar left in one sweep and bigger tags. Then it is full: the phone is
- * yours, paid off in 4 instalments. src/lib/charge-story.ts decides which bar, which month, what is
- * left, which pill and tags show, and when. Phone, battery, cards and pills use the accent's own
- * colours, so every accent and dark mode follow. Laid out in three columns (calendar, phone, price)
- * over the three friends, each column on a friend, with the tags under the friends and at least
- * 15 px to the stage's edges (11 px at 320 px wide).
+ * An EMI is a jigsaw of the thing you bought: the ₹36,000 fridge is cut into 12 interlocking pieces,
+ * one instalment each. Each month you pay ₹3,000: a piece rises from just above you, glides a short
+ * way into its slot and clicks in, and on that same frame your "paid" and the others' "owes" tick up
+ * by one piece. Pay off the rest now puts the 9 pieces left in quickly, one after another, then the
+ * seams fade and one shine sweeps the whole fridge. src/lib/jigsaw-story.ts decides every number,
+ * word and moment; this only draws them.
+ * A fixed grid, so nothing can overlap: the pill in its own band at the top; the fridge, tall and in
+ * the middle, the hero; you (with the month chip over you) in the left column, Ravi and Meera in the
+ * right, each with avatar, name and amount on reserved lines.
+ * The fridge is the accent's own colour with white details, so every accent and dark mode follow.
+ * Each piece keeps a thin seam in the stage's own colour and a slightly different tone, so you can
+ * count them; its handle, magnet or note belongs to the piece that holds it and arrives with it, so
+ * a half-built fridge never shows a cut-off detail.
  */
-const HANDSET = { x: 180, top: 42, w: 82, h: 122, bezel: 5 }
-const DISPLAY = { w: HANDSET.w - 2 * HANDSET.bezel, h: HANDSET.h - 2 * HANDSET.bezel }
-/** the battery on the screen, in stage px: its body, and the inside the bars fill */
-const BATTERY = { x: HANDSET.x, top: 76, w: 42, h: 80, nub: 4, border: 2.5, pad: 2.5 }
-const BARS = { top: BATTERY.top + BATTERY.border + BATTERY.pad, h: BATTERY.h - 2 * (BATTERY.border + BATTERY.pad), gap: 1.5 }
-const SIDE = { w: 76, h: 66, y: 103 }
-const PEERS = [
-  { name: 'Asha', x: 78, label: 'You' },
-  { name: 'Ravi', x: 180 },
-  { name: 'Meera', x: 282 },
+const JIG = {
+  pill: { y: 28, w: 268, h: 24 },
+  fridge: { x: 118, y: 52, w: 124, h: 186 },
+  chip: { x: 61, y: 100, w: 58, h: 34 },
+}
+const CELL = { w: JIG.fridge.w / JIGSAW_STORY.cols, h: JIG.fridge.h / JIGSAW_STORY.rows }
+const REACH = Math.ceil(jigsawTabReach(CELL.w, CELL.h)) + 1
+const FOLKS = [
+  { name: 'Asha', label: 'You', x: 61, y: 180, payer: true },
+  { name: 'Ravi', label: 'Ravi', x: 299, y: 96 },
+  { name: 'Meera', label: 'Meera', x: 299, y: 180 },
 ]
-/** the payer: their coin goes into the phone; the others get the share tags */
-const PAYER = 0
-/** the friends' avatar centres, and the row of tags under their names */
-const PEER_Y = 185
-const TAG_Y = 230
+/** under each avatar: the name's line and the amount's line */
+const LINES = { name: 27, amount: 44 }
+/** where a month's piece rises from: just above you, to the right of your avatar so it never covers it */
+const GLIDE_FROM = { x: FOLKS[0].x + 41, y: 140 }
 
-/** Bar `n`'s centre and size in stage px (the first at the bottom). */
-const barAt = (n: number) => {
-  const s = chargeSegment(n, BARS.top, BARS.h, BARS.gap)
-  return { y: s.y, h: s.h, mid: s.y + s.h / 2 }
+/** The fridge's outline: rounded top, softer bottom corners, and a kick plate under the door. */
+const FRIDGE_SHAPE = (() => {
+  const { w, h } = JIG.fridge
+  const body = h - 10
+  return `M0,16 Q0,0 16,0 H${w - 16} Q${w},0 ${w},16 V${body - 6} Q${w},${body} ${w - 6},${body} H${w - 10} V${h - 2} Q${w - 10},${h} ${w - 12},${h} H12 Q10,${h} 10,${h - 2} V${body} H6 Q0,${body} 0,${body - 6} Z`
+})()
+
+/**
+ * The fridge's details, each drawn whole inside one piece's cell (clear of the tabs of the pieces
+ * that come after it) and handed to the piece that holds its centre.
+ */
+const DETAILS: Array<{ at: [number, number]; draw: ReactNode }> = [
+  // the freezer's handle
+  { at: [113, 28], draw: <rect x="110" y="14" width="6" height="28" rx="3" fill="#fff" opacity="0.95" /> },
+  // the main door's handle
+  { at: [113, 77], draw: <rect x="110" y="64" width="6" height="26" rx="3" fill="#fff" opacity="0.95" /> },
+  // a round magnet
+  {
+    at: [62, 72],
+    draw: <circle cx="62" cy="72" r="5" style={{ fill: 'var(--color-duo-300)' }} stroke="#fff" strokeWidth="1.6" />,
+  },
+  // a note held by a magnet
+  {
+    at: [56, 119],
+    draw: (
+      <g transform="rotate(-5 56 119)">
+        <rect x="46" y="109" width="21" height="22" rx="2" fill="#fff" opacity="0.96" />
+        <rect x="49.5" y="116" width="14" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <rect x="49.5" y="121" width="10" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <rect x="49.5" y="126" width="12" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <circle cx="56.5" cy="109.5" r="2.8" style={{ fill: 'var(--color-duo-500)' }} />
+      </g>
+    ),
+  },
+]
+const DETAIL_OF = (n: number) => DETAILS.filter((d) => jigsawPieceAt(d.at[0], d.at[1], CELL.w, CELL.h) === n)
+/** each piece's own tone, a touch lighter or not, so neighbours read as separate pieces */
+const PIECE_TONE = [0, 0.07, 0.035]
+
+const PILL_LOOK: Record<JigsawPill['kind'], string> = {
+  plan: TONES.even,
+  line: TONES.even,
+  press: TONES.accent,
+  last: TONES.accent,
+  paidOff: TONES.up,
+}
+const PILL_TEXT: Record<JigsawPill['kind'], string> = {
+  plan: 'text-slate-700 dark:text-slate-100',
+  line: 'text-slate-700 dark:text-slate-100',
+  press: 'text-on-fill',
+  last: 'text-on-fill',
+  paidOff: 'text-emerald-700 dark:text-emerald-300',
 }
 
-/** The payer's coin into bar `n`, leaving at `d` ms; it melts into the battery as it arrives. */
-function PayIn({ n, d, size, ms }: { n: number; d: number; size: number; ms: number }) {
-  const from = { x: PEERS[PAYER].x, y: PEER_Y - 8 }
-  const to = { x: BATTERY.x, y: barAt(n).mid }
-  // up from the payer, curving in to the battery
-  const c = { x: from.x + (to.x - from.x) * 0.15, y: to.y - 12 }
+/** The fridge's body, drawn once in its own px and shown through each piece (the details come with their pieces). */
+function FridgeArt({ id }: { id: (name: string) => string }) {
+  const { w, h } = JIG.fridge
+  const body = h - 10
   return (
-    <Fly path={`M${from.x},${from.y} Q${c.x},${c.y} ${to.x},${to.y}`} d={d} ms={ms} vanish>
-      <Coin size={size} />
-    </Fly>
+    <svg width="0" height="0" className="absolute" aria-hidden>
+      <defs>
+        <linearGradient id={id('body')} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" style={{ stopColor: 'var(--color-brand-400)' }} />
+          <stop offset="1" style={{ stopColor: 'var(--color-brand-600)' }} />
+        </linearGradient>
+        <clipPath id={id('shape')}>
+          <path d={FRIDGE_SHAPE} />
+        </clipPath>
+        <g id={id('fridge')}>
+          <path d={FRIDGE_SHAPE} fill={`url(#${id('body')})`} />
+          {/* the kick plate */}
+          <rect x="10" y={body} width={w - 20} height="10" fill="#000" opacity="0.22" />
+          {/* a small freezer door on top and the big door below, with a clear split between them */}
+          <rect x="5" y="5" width={w - 10} height="47" rx="11" fill="#fff" opacity="0.14" />
+          <rect x="5" y="59" width={w - 10} height={body - 64} rx="6" fill="#fff" opacity="0.14" />
+          <rect x="0" y="54" width={w} height="3" fill="#000" opacity="0.2" />
+          {/* a soft highlight down the left side */}
+          <rect x="9" y="11" width="5" height={body - 22} rx="2.5" fill="#fff" opacity="0.26" />
+        </g>
+      </defs>
+    </svg>
   )
 }
 
-/** A side card: the calendar on the left, the price on the right. */
-function SideCard({ x, part, children, style }: { x: number; part: string; children: ReactNode; style?: CSSProperties }) {
+/**
+ * One piece: the fridge seen through its cut, with its own tone and a thin seam in the stage's
+ * colour, and the details it holds. `style` moves it in; `whole` fades its seam and tone once the
+ * fridge is paid off, so it ends as one fridge.
+ */
+function Piece({ n, id, style, whole }: { n: number; id: (name: string) => string; style?: CSSProperties; whole?: { at: number; ms: number } }) {
+  const { col, row } = jigsawSlot(n)
+  const d = jigsawPiecePath(col, row, CELL.w, CELL.h)
+  const box = { x: col * CELL.w - REACH, y: row * CELL.h - REACH, w: CELL.w + 2 * REACH, h: CELL.h + 2 * REACH }
+  const marks: CSSProperties | undefined = whole
+    ? ({ opacity: 0.12, '--from-o': 1, animation: `hm-from ${whole.ms}ms cubic-bezier(0.23, 1, 0.32, 1) ${whole.at}ms both` } as CSSProperties)
+    : undefined
   return (
-    <div
-      className="absolute overflow-hidden rounded-2xl bg-white/90 shadow-[0_10px_22px_-14px_color-mix(in_oklab,var(--color-brand-700)_60%,transparent)] ring-1 ring-brand-100 dark:bg-ink-800/90 dark:ring-white/10"
-      style={{ left: x - SIDE.w / 2, top: SIDE.y - SIDE.h / 2, width: SIDE.w, height: SIDE.h, ...style }}
-      data-part={part}
-    >
-      {children}
+    <div className="absolute" style={{ left: JIG.fridge.x + box.x, top: JIG.fridge.y + box.y, width: box.w, height: box.h, ...style }} data-piece={n}>
+      <svg width={box.w} height={box.h} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} className="overflow-visible" aria-hidden>
+        <clipPath id={id(`p${n}`)}>
+          <path d={d} />
+        </clipPath>
+        <g clipPath={`url(#${id('shape')})`}>
+          <g clipPath={`url(#${id(`p${n}`)})`}>
+            <use href={`#${id('fridge')}`} />
+            <g style={marks}>
+              <rect x={box.x} y={box.y} width={box.w} height={box.h} fill="#fff" opacity={PIECE_TONE[(col + row * 2) % 3]} />
+              {/* the seam: half of it inside each neighbour, so 1.4 px between two pieces */}
+              <path d={d} fill="none" strokeWidth="1.4" className="stroke-white dark:stroke-ink-950" />
+            </g>
+          </g>
+        </g>
+        {DETAIL_OF(n).map((x) => (
+          <g key={x.at.join()}>{x.draw}</g>
+        ))}
+      </svg>
     </div>
   )
 }
 
-/** The calendar: each month's page drops in from the binding as the last one tears away. */
-function MonthCard({ pages, style }: { pages: Array<{ n: number; at?: number; sub: string }>; style?: CSSProperties }) {
+/**
+ * Text that changes from `prev` in two steps (each change remounts it by `key`): the old words drift
+ * up 3 px and fade, then the new ones rise 3 px into place, so only one line is ever read at a time.
+ * Still, or unchanged, it just shows.
+ */
+function Swap({ text, prev, className = '', prevClassName = className }: { text: string; prev?: string; className?: string; prevClassName?: string }) {
+  const changed = prev !== undefined && prev !== text
   return (
-    <SideCard x={PEERS[0].x} part="calendar" style={{ perspective: 320, ...style }}>
-      <div className="flex h-[16px] items-center justify-center gap-4 bg-fill">
-        <span className="h-[5px] w-[5px] rounded-full bg-white/80" />
-        <span className="h-[5px] w-[5px] rounded-full bg-white/80" />
-      </div>
-      <div className="relative h-[50px]">
-        {pages.map((p, i) => {
-          const next = pages[i + 1]
-          const motion: CSSProperties = next
+    <>
+      {changed && (
+        <span
+          key={`o${text}`}
+          className={`absolute inset-0 flex items-center justify-center ${prevClassName}`}
+          style={{ opacity: 0, transform: 'translateY(-3px)', animation: `jig-word-out ${JIGSAW_MS.words.out}ms cubic-bezier(0.23, 1, 0.32, 1) both` }}
+        >
+          {prev}
+        </span>
+      )}
+      <span
+        key={`i${text}`}
+        className={`absolute inset-0 flex items-center justify-center ${className}`}
+        style={
+          changed
             ? ({
-                opacity: 0,
-                transform: 'translateY(-12px) rotate(-8deg)',
-                '--from': 'none',
-                animation: `hm-from 380ms cubic-bezier(0.23, 1, 0.32, 1) ${next.at ?? 0}ms both`,
+                '--from': 'translateY(3px)',
+                '--from-o': 0,
+                animation: `hm-from ${JIGSAW_MS.words.in}ms cubic-bezier(0.23, 1, 0.32, 1) ${JIGSAW_MS.words.out}ms both`,
               } as CSSProperties)
-            : p.at !== undefined
-              ? ({
-                  '--from': 'rotateX(-80deg)',
-                  '--from-o': 0,
-                  animation: `hm-from ${CHARGE_MS.page}ms cubic-bezier(0.23, 1, 0.32, 1) ${p.at}ms both`,
-                } as CSSProperties)
-              : {}
-          return (
-            <div
-              key={p.n}
-              className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-white dark:bg-ink-800"
-              style={{ transformOrigin: '50% 0', ...motion }}
-            >
-              <span className="text-[19px] font-black leading-none text-brand-700 dark:text-brand-200">{chargeMonth(p.n)}</span>
-              <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">{p.sub}</span>
-            </div>
-          )
-        })}
+            : undefined
+        }
+      >
+        {text}
+      </span>
+    </>
+  )
+}
+
+const Jigsaw: View = ({ beat, still }) => {
+  const id = useIds()
+  const b = JIGSAW_BEATS[beat] ?? JIGSAW_BEATS[0]
+  const M = JIGSAW_MS
+  // the frame steps through the beat's moments: each piece's click, Pay off's button, Paid off's line
+  const k = useTicks(jigsawEvents(beat), still)
+  const f = jigsawFrame(beat, k)
+  // what the frame was a moment ago, so its words crossfade (none at a beat's start: it carries over as it was)
+  const p = k > 0 && !still ? jigsawFrame(beat, k - 1) : undefined
+  const fx = JIG.fridge
+  const toneChange = p && p.pill.kind !== f.pill.kind
+  // paid off: the seams fade as the shine sweeps, and it is one fridge
+  const whole = b.paidOff ? { at: M.paidOff.shimmer, ms: M.paidOff.shimmerMs } : undefined
+  return (
+    <>
+      <FridgeArt id={id} />
+      <div hidden data-jigsaw-k={k} />
+      {/* the pill: one band, always the same size; only its colour and words crossfade */}
+      <div
+        className="absolute"
+        style={{
+          left: 180 - JIG.pill.w / 2,
+          top: JIG.pill.y - JIG.pill.h / 2,
+          width: JIG.pill.w,
+          height: JIG.pill.h,
+          ...(b.payoff ? { animation: `jig-press ${M.payoff.pressMs}ms cubic-bezier(0.23, 1, 0.32, 1) ${M.payoff.press}ms both` } : {}),
+        }}
+        data-part="pill"
+      >
+        <div key={`b${f.pill.kind}`} className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[f.pill.kind]}`} />
+        {toneChange && (
+          <div
+            key={`o${p.pill.kind}`}
+            className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[p.pill.kind]}`}
+            style={{ opacity: 0, animation: `sx-out ${M.pill}ms linear both` }}
+          />
+        )}
+        <div className="absolute inset-0 whitespace-nowrap text-[11px] font-bold tabular-nums leading-none" data-text>
+          <Swap text={f.pill.text} prev={p?.pill.text} className={PILL_TEXT[f.pill.kind]} prevClassName={p ? PILL_TEXT[p.pill.kind] : undefined} />
+        </div>
       </div>
-    </SideCard>
+      {/* the empty fridge: a soft dashed outline with its cuts, so the picture is never blank */}
+      <svg
+        className="absolute overflow-visible text-brand-300 dark:text-white/25"
+        style={{ left: fx.x, top: fx.y }}
+        width={fx.w}
+        height={fx.h}
+        aria-hidden
+        data-part="fridge"
+      >
+        <path d={FRIDGE_SHAPE} className="fill-brand-50/70 dark:fill-white/[0.04]" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 3" />
+        <g clipPath={`url(#${id('shape')})`} opacity="0.5">
+          {Array.from({ length: JIGSAW_STORY.months }, (_, i) => {
+            const s = jigsawSlot(i + 1)
+            return (
+              <path
+                key={`${s.col}-${s.row}`}
+                d={jigsawPiecePath(s.col, s.row, CELL.w, CELL.h)}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1"
+                strokeDasharray="2 3"
+              />
+            )
+          })}
+        </g>
+      </svg>
+      {/* the pieces: in place, gliding in (a month's), or snapping in (Pay off's) */}
+      {Array.from({ length: JIGSAW_STORY.months }, (_, i) => {
+        const n = i + 1
+        const piece = jigsawPiece(beat, n)
+        if (piece.kind === 'empty') return null
+        if (piece.kind === 'placed') return <Piece key={n} n={n} id={id} whole={whole} />
+        const { col, row } = jigsawSlot(n)
+        const slot = { x: fx.x + (col + 0.5) * CELL.w, y: fx.y + (row + 0.5) * CELL.h }
+        const style =
+          piece.kind === 'glide'
+            ? ({
+                '--dx': `${GLIDE_FROM.x - slot.x}px`,
+                '--dy': `${GLIDE_FROM.y - slot.y}px`,
+                animation: `jig-glide ${M.glide.ms}ms linear ${piece.start}ms both`,
+              } as CSSProperties)
+            : { animation: `jig-snap ${M.payoff.ms}ms linear ${piece.start}ms both` }
+        return <Piece key={n} n={n} id={id} style={style} />
+      })}
+      {/* Paid off: one light sweep across the whole fridge, then it rests */}
+      {b.paidOff && (
+        <div className="absolute" style={{ left: fx.x, top: fx.y, width: fx.w, height: fx.h, clipPath: `path('${FRIDGE_SHAPE}')` }}>
+          <div
+            className="absolute -top-4 left-0 h-[220px] w-[44px]"
+            style={{
+              background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.7), transparent)',
+              opacity: 0,
+              transform: 'translateX(150px) skewX(-16deg)',
+              animation: `jig-shine ${M.paidOff.shimmerMs}ms cubic-bezier(0.77, 0, 0.175, 1) ${M.paidOff.shimmer}ms both`,
+            }}
+          />
+        </div>
+      )}
+      {/* the month chip, small and quiet, over you */}
+      <div
+        className="absolute overflow-hidden rounded-xl bg-white/60 ring-1 ring-brand-100 dark:bg-white/[0.06] dark:ring-white/10"
+        style={{ left: JIG.chip.x - JIG.chip.w / 2, top: JIG.chip.y - JIG.chip.h / 2, width: JIG.chip.w, height: JIG.chip.h }}
+        data-part="chip"
+      >
+        <div className="absolute inset-x-0 top-[6px] h-[13px]" data-text>
+          <Swap text={f.chip.month} prev={p?.chip.month} className="text-[13px] font-extrabold leading-none text-brand-700 dark:text-brand-200" />
+        </div>
+        <div className="absolute inset-x-0 bottom-[6px] h-[9px]" data-text>
+          <Swap
+            text={f.chip.sub}
+            prev={p?.chip.sub}
+            className="whitespace-nowrap text-[7.5px] font-bold uppercase leading-none tracking-[0.12em] text-slate-500 dark:text-slate-400"
+          />
+        </div>
+      </div>
+      {/* the three people: avatar, name and amount, each on its own reserved line */}
+      {FOLKS.map((who) => {
+        const text = who.payer ? jigsawPaidLabel(f) : jigsawOwesLabel(f)
+        const was = p ? (who.payer ? jigsawPaidLabel(p) : jigsawOwesLabel(p)) : undefined
+        return (
+          <div key={who.name}>
+            <At x={who.x} y={who.y} part={`avatar:${who.label}`}>
+              <Person name={who.name} size={30} label={false} />
+            </At>
+            <At x={who.x} y={who.y + LINES.name} part={`name:${who.label}`}>
+              <div className="text-[11px] font-semibold leading-none text-slate-600 dark:text-slate-300">{who.label}</div>
+            </At>
+            <div
+              className="absolute"
+              style={{ left: who.x - 44, top: who.y + LINES.amount - 7, width: 88, height: 14 }}
+              data-part={`amount:${who.label}`}
+              data-text
+            >
+              <Swap
+                text={text}
+                prev={was}
+                className={`whitespace-nowrap text-[11px] font-bold tabular-nums leading-none ${who.payer ? 'text-brand-700 dark:text-brand-200' : 'text-slate-600 dark:text-slate-300'}`}
+              />
+            </div>
+          </div>
+        )
+      })}
+    </>
   )
 }
 
@@ -2200,202 +2433,6 @@ function useTicks(times: number[], still: boolean) {
   return n
 }
 
-const Charge: View = ({ beat, still }) => {
-  const b = CHARGE_BEATS[beat] ?? CHARGE_BEATS[0]
-  const M = CHARGE_MS
-  // the bars charge as the coin arrives (or, on Pay off, in one sweep); the percent, the line and the tags tick with them
-  const landed = useTicks(chargeLights(beat), still)
-  const lit = b.lit + landed
-  const pill = chargePill(beat, landed)
-  const tag = chargeTag(beat, landed)
-  const percent = chargePercentLabel(lit)
-  const price = chargePrice()
-  const pillTag =
-    pill.kind === 'paidOff' ? (
-      <Pill tone="up" style={pop(450)}>
-        {pill.text}
-      </Pill>
-    ) : pill.kind === 'press' ? (
-      <Pill key="btn" tone="accent" style={{ animation: `charge-press ${M.fast.pressMs}ms cubic-bezier(0.23, 1, 0.32, 1) ${M.fast.press}ms both` }}>
-        {pill.text}
-      </Pill>
-    ) : pill.kind === 'last' ? (
-      <Pill key="last" tone="accent" style={pop(0, 320)}>
-        {pill.text}
-      </Pill>
-    ) : (
-      <Pill key={pill.text} style={landed ? pop(0, 320) : beat === 0 ? pop(500) : undefined}>
-        {pill.text}
-      </Pill>
-    )
-  return (
-    <>
-      <At x={180} y={27} part="pill">
-        {pillTag}
-      </At>
-      <MonthCard pages={chargePages(beat)} style={beat === 0 ? pop(300) : undefined} />
-      <SideCard x={PEERS[2].x} part="price" style={beat === 0 ? pop(380) : undefined}>
-        <div className="flex h-full flex-col items-center justify-center gap-1">
-          <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">Phone</span>
-          <span className="text-[17px] font-black leading-none tracking-tight text-brand-700 dark:text-brand-200">{price.total}</span>
-          <span className="text-[9px] font-bold uppercase leading-none tracking-[0.14em] text-slate-500 dark:text-slate-400">{price.months}</span>
-        </div>
-      </SideCard>
-      {/* the phone, with a soft accent glow behind it that swells as a bar charges */}
-      <div
-        className="absolute"
-        style={{ left: HANDSET.x - HANDSET.w / 2, top: HANDSET.top, width: HANDSET.w, height: HANDSET.h, ...(beat === 0 ? rise(100) : {}) }}
-      >
-        <div
-          className="absolute -inset-5 rounded-[36px] bg-brand-400/35 blur-2xl dark:bg-brand-500/30"
-          style={
-            b.adds.length || b.payoff || b.paidOff
-              ? {
-                  opacity: b.paidOff ? 1 : 0,
-                  animation: `charge-glow ${b.paidOff ? 600 : M.glow}ms cubic-bezier(0.23, 1, 0.32, 1) ${b.paidOff ? 150 : (chargeLights(beat)[0] ?? 0)}ms both`,
-                }
-              : { opacity: 0 }
-          }
-        />
-        <div
-          className="absolute inset-0 rounded-[22px] bg-gradient-to-b from-slate-700 to-slate-900 shadow-[0_18px_30px_-16px_rgba(15,23,42,0.7)] ring-1 ring-white/10 dark:from-slate-500 dark:to-slate-700 dark:ring-white/20"
-          data-part="phone"
-        >
-          <div
-            className="absolute overflow-hidden rounded-[17px] bg-white dark:bg-ink-950"
-            style={{ left: HANDSET.bezel, top: HANDSET.bezel, width: DISPLAY.w, height: DISPLAY.h }}
-          >
-            <div className="absolute left-1/2 top-[5px] h-[5px] w-[24px] -translate-x-1/2 rounded-full bg-slate-800 dark:bg-slate-700" />
-            {percent && (
-              <div
-                className="absolute inset-x-0 text-center text-[11px] font-black tabular-nums leading-none text-brand-700 dark:text-brand-200"
-                style={{ top: 12 }}
-              >
-                {percent}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      {/* the battery: an outline with a nub, and its bars, the first at the bottom */}
-      <div
-        className="absolute"
-        style={{
-          left: BATTERY.x - BATTERY.w / 2,
-          top: BATTERY.top - BATTERY.nub,
-          width: BATTERY.w,
-          height: BATTERY.h + BATTERY.nub,
-          ...(beat === 0 ? rise(100) : {}),
-        }}
-        data-part="battery"
-      >
-        <div className="absolute left-1/2 top-0 h-[5px] w-[16px] -translate-x-1/2 rounded-t-[3px] bg-slate-300 dark:bg-slate-600" />
-        <div
-          className="absolute inset-x-0 bottom-0 rounded-[9px] border-slate-300 dark:border-slate-600"
-          style={{ top: BATTERY.nub, borderWidth: BATTERY.border }}
-        />
-        {Array.from({ length: CHARGE_STORY.months }, (_, i) => i + 1).map((n) => {
-          const bar = barAt(n)
-          const at = chargesAt(beat, n)
-          const on = n <= b.lit || at !== undefined
-          return (
-            <div
-              key={n}
-              className="absolute rounded-[2px] bg-brand-100 dark:bg-white/10"
-              style={{ left: BATTERY.border + BATTERY.pad, right: BATTERY.border + BATTERY.pad, top: bar.y - (BATTERY.top - BATTERY.nub), height: bar.h }}
-            >
-              {on && (
-                <div
-                  className="absolute inset-0 rounded-[2px]"
-                  style={
-                    {
-                      background: 'linear-gradient(90deg, var(--color-brand-400), var(--color-duo-500))',
-                      boxShadow: '0 0 6px color-mix(in oklab, var(--color-brand-400) 60%, transparent)',
-                      ...(at !== undefined
-                        ? { '--from': 'scale(0.55, 0.2)', '--from-o': 0, animation: `hm-from ${M.bar}ms cubic-bezier(0.34, 1.56, 0.64, 1) ${at}ms both` }
-                        : {}),
-                    } as CSSProperties
-                  }
-                />
-              )}
-            </div>
-          )
-        })}
-        {/* Pay off the rest now: the fast-charge bolt over the battery while the bars fill, in the accent with a white edge so it reads on both themes */}
-        {b.payoff && (
-          <div
-            className="absolute inset-0 flex items-center justify-center"
-            style={{ opacity: 0, animation: `charge-bolt ${M.bolt}ms cubic-bezier(0.23, 1, 0.32, 1) ${M.fast.fill - 80}ms both` }}
-          >
-            <svg
-              width="30"
-              height="38"
-              viewBox="0 0 24 30"
-              aria-hidden
-              style={{ filter: 'drop-shadow(0 2px 3px color-mix(in oklab, var(--color-brand-700) 45%, transparent))' }}
-            >
-              <path d="M14 1 L3 17 H11 L9 29 L21 12 H13 Z" fill="var(--color-brand-500)" stroke="#fff" strokeWidth="2" strokeLinejoin="round" />
-            </svg>
-          </div>
-        )}
-        {/* full: a tick */}
-        {b.paidOff && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <span
-              className="flex h-[28px] w-[28px] items-center justify-center rounded-full bg-white text-emerald-600 shadow-md dark:bg-ink-900 dark:text-emerald-300"
-              style={pop(250)}
-            >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <path d="M5 12.5l4.5 4.5L19 7.5" />
-              </svg>
-            </span>
-          </div>
-        )}
-      </div>
-      {PEERS.map((p) => (
-        <At key={p.name} x={p.x} y={PEER_Y + 8} part="friend">
-          <Person name={p.name} size={30} text={p.label} />
-        </At>
-      ))}
-      {/* each month, your coin into the phone */}
-      {b.adds.map((n) => (
-        <PayIn key={n} n={n} d={M.addAt[n]} size={18} ms={M.coin.ms} />
-      ))}
-      {/* Pay off the rest now: your bigger coin, into the middle of what is left */}
-      {b.payoff && <PayIn n={chargePayoffBar(b.lit)} d={M.fast.coin} size={24} ms={M.fast.coinMs} />}
-      {/* what each of the others owes you for the latest instalment: it drops in as its bar charges */}
-      {tag &&
-        PEERS.filter((_, k) => k !== PAYER).map((p, i) => (
-          <At key={`${p.name}${tag.month}`} x={p.x} y={TAG_Y} part="tag">
-            <span
-              className={`inline-flex items-center whitespace-nowrap rounded-full font-bold tabular-nums leading-none ring-1 ${TONES.down} ${tag.big ? 'px-2 py-[5px] text-[11px]' : 'px-2 py-[4px] text-[10px]'}`}
-              style={
-                tag.fresh
-                  ? ({
-                      '--from': 'translateY(-14px) scale(0.95)',
-                      '--from-o': 0,
-                      animation: `hm-from ${M.tag.ms}ms cubic-bezier(0.23, 1, 0.32, 1) ${M.tag.after + i * M.tag.gap}ms both`,
-                    } as CSSProperties)
-                  : undefined
-              }
-            >
-              owes {chargeRupees(tag.owes)}
-            </span>
-          </At>
-        ))}
-    </>
-  )
-}
 const VIEWS: Record<StoryKind, View> = {
   pot: Pot,
   seesaw: Seesaw,
@@ -2408,5 +2445,5 @@ const VIEWS: Record<StoryKind, View> = {
   jars: Jars,
   doors: Doors,
   pro: Pro,
-  charge: Charge,
+  jigsaw: Jigsaw,
 }

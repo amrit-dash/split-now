@@ -6,6 +6,10 @@ Release (`.github/workflows/release.yml`). Fixes are x.y.Z, new features x.Y.0, 
 
 ## Unreleased
 
+## 10.0.1 — December 2026
+
+- Help: How EMIs work is now a fridge built one jigsaw piece a month, with amounts that add up as the months go by. Before, a phone's battery showed a rounded share each month instead of a running total, and its percent ran ahead of the picture. Both EMI sections now have a puzzle-piece icon, and Pay for something in EMIs walks through a ₹36,000 fridge to match.
+
 ## 10.0.0 — December 2026
 
 - EMI: pay for something in equal monthly instalments. EMI is its own choice at the top of Add expense, between Money spent and Money received: enter the Total (interest and fees included), tap 3, 6, 12 or 24 months (or Other), and the plan and a bar of its months show under it; each instalment is added on the same day every month when anyone opens the app, a past start date adds the months already due, Pay off the rest now ends it early with one last instalment (a paid-off plan can't start repeating again), and anyone asked for their OK sees the whole plan's total. EMI amounts show whole rupees without “.00”. Before, an EMI meant a monthly repeat with an end date you worked out yourself, and a total that didn't divide evenly never added up.
