@@ -391,7 +391,7 @@
 @keyframes jig-shine {
   0% {
     opacity: 1;
-    transform: translateX(-40px) skewX(-16deg);
+    transform: translateX(-56px) skewX(-16deg);
   }
   80% {
     opacity: 1;

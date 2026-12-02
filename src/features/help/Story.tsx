@@ -3,7 +3,6 @@ import { AdvancedRocketIcon, SimpleModeIcon } from '@/components/icons'
 import { ProPill, ProRing } from '@/components/ProBadge'
 import {
   JIGSAW_BEATS,
-  JIGSAW_EACH,
   JIGSAW_MS,
   JIGSAW_STORY,
   type JigsawPill,
@@ -12,8 +11,8 @@ import {
   jigsawOwesLabel,
   jigsawPaidLabel,
   jigsawPiece,
+  jigsawPieceAt,
   jigsawPiecePath,
-  jigsawRupees,
   jigsawSlot,
   jigsawTabReach,
 } from '@/lib/jigsaw-story'
@@ -2085,34 +2084,74 @@ const Pro: View = ({ beat }) => {
 
 /*
  * An EMI is a jigsaw of the thing you bought: the ₹36,000 fridge is cut into 12 interlocking pieces,
- * one instalment each. Each month you pay ₹3,000: a piece glides in from just above you and clicks
- * into its slot, and on that same frame your "paid" and the others' "owes" tick up by one piece. Pay
- * off the rest now puts the 9 pieces left in quickly, one after another, and the whole fridge
- * shimmers once. src/lib/jigsaw-story.ts decides every number, word and moment; this only draws them.
- * A fixed grid, so nothing can overlap: the pill in its own band at the top; the fridge in the middle,
- * with the month chip in its own column on the left (over you, where each month's piece leaves from)
- * and what one piece costs on the right, so neither side is dead space; and the three people in
- * columns at the bottom, each with its avatar, name and amount on reserved lines.
+ * one instalment each. Each month you pay ₹3,000: a piece rises from just above you, glides a short
+ * way into its slot and clicks in, and on that same frame your "paid" and the others' "owes" tick up
+ * by one piece. Pay off the rest now puts the 9 pieces left in quickly, one after another, then the
+ * seams fade and one shine sweeps the whole fridge. src/lib/jigsaw-story.ts decides every number,
+ * word and moment; this only draws them.
+ * A fixed grid, so nothing can overlap: the pill in its own band at the top; the fridge, tall and in
+ * the middle, the hero; you (with the month chip over you) in the left column, Ravi and Meera in the
+ * right, each with avatar, name and amount on reserved lines.
  * The fridge is the accent's own colour with white details, so every accent and dark mode follow.
+ * Each piece keeps a thin seam in the stage's own colour and a slightly different tone, so you can
+ * count them; its handle, magnet or note belongs to the piece that holds it and arrives with it, so
+ * a half-built fridge never shows a cut-off detail.
  */
 const JIG = {
-  pad: 16,
   pill: { y: 28, w: 268, h: 24 },
-  fridge: { x: 132, y: 52, w: 96, h: 106 },
-  /** the month chip on the left, over you (each month's piece leaves from under it), and the piece's price on the right */
-  chip: { x: 82, y: 106, w: 64, h: 50 },
-  price: { x: 278, y: 106, w: 64, h: 50 },
-  people: { y: 189, name: 217, amount: 233 },
+  fridge: { x: 118, y: 52, w: 124, h: 186 },
+  chip: { x: 61, y: 100, w: 58, h: 34 },
 }
 const CELL = { w: JIG.fridge.w / JIGSAW_STORY.cols, h: JIG.fridge.h / JIGSAW_STORY.rows }
 const REACH = Math.ceil(jigsawTabReach(CELL.w, CELL.h)) + 1
 const FOLKS = [
-  { name: 'Asha', x: 72, label: 'You', payer: true },
-  { name: 'Ravi', x: 180, label: 'Ravi' },
-  { name: 'Meera', x: 288, label: 'Meera' },
+  { name: 'Asha', label: 'You', x: 61, y: 180, payer: true },
+  { name: 'Ravi', label: 'Ravi', x: 299, y: 96 },
+  { name: 'Meera', label: 'Meera', x: 299, y: 180 },
 ]
-/** where a month's piece starts its glide: just above you */
-const GLIDE_FROM = { x: FOLKS[0].x + 4, y: 152 }
+/** under each avatar: the name's line and the amount's line */
+const LINES = { name: 27, amount: 44 }
+/** where a month's piece rises from: just above you, to the right of your avatar so it never covers it */
+const GLIDE_FROM = { x: FOLKS[0].x + 41, y: 140 }
+
+/** The fridge's outline: rounded top, softer bottom corners, and a kick plate under the door. */
+const FRIDGE_SHAPE = (() => {
+  const { w, h } = JIG.fridge
+  const body = h - 10
+  return `M0,16 Q0,0 16,0 H${w - 16} Q${w},0 ${w},16 V${body - 6} Q${w},${body} ${w - 6},${body} H${w - 10} V${h - 2} Q${w - 10},${h} ${w - 12},${h} H12 Q10,${h} 10,${h - 2} V${body} H6 Q0,${body} 0,${body - 6} Z`
+})()
+
+/**
+ * The fridge's details, each drawn whole inside one piece's cell (clear of the tabs of the pieces
+ * that come after it) and handed to the piece that holds its centre.
+ */
+const DETAILS: Array<{ at: [number, number]; draw: ReactNode }> = [
+  // the freezer's handle
+  { at: [113, 28], draw: <rect x="110" y="14" width="6" height="28" rx="3" fill="#fff" opacity="0.95" /> },
+  // the main door's handle
+  { at: [113, 77], draw: <rect x="110" y="64" width="6" height="26" rx="3" fill="#fff" opacity="0.95" /> },
+  // a round magnet
+  {
+    at: [62, 72],
+    draw: <circle cx="62" cy="72" r="5" style={{ fill: 'var(--color-duo-300)' }} stroke="#fff" strokeWidth="1.6" />,
+  },
+  // a note held by a magnet
+  {
+    at: [56, 119],
+    draw: (
+      <g transform="rotate(-5 56 119)">
+        <rect x="46" y="109" width="21" height="22" rx="2" fill="#fff" opacity="0.96" />
+        <rect x="49.5" y="116" width="14" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <rect x="49.5" y="121" width="10" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <rect x="49.5" y="126" width="12" height="2" rx="1" style={{ fill: 'var(--color-brand-300)' }} />
+        <circle cx="56.5" cy="109.5" r="2.8" style={{ fill: 'var(--color-duo-500)' }} />
+      </g>
+    ),
+  },
+]
+const DETAIL_OF = (n: number) => DETAILS.filter((d) => jigsawPieceAt(d.at[0], d.at[1], CELL.w, CELL.h) === n)
+/** each piece's own tone, a touch lighter or not, so neighbours read as separate pieces */
+const PIECE_TONE = [0, 0.07, 0.035]
 
 const PILL_LOOK: Record<JigsawPill['kind'], string> = {
   plan: TONES.even,
@@ -2129,9 +2168,10 @@ const PILL_TEXT: Record<JigsawPill['kind'], string> = {
   paidOff: 'text-emerald-700 dark:text-emerald-300',
 }
 
-/** The fridge, drawn once in its own px (0..84 × 0..104) and shown through each piece. */
+/** The fridge's body, drawn once in its own px and shown through each piece (the details come with their pieces). */
 function FridgeArt({ id }: { id: (name: string) => string }) {
   const { w, h } = JIG.fridge
+  const body = h - 10
   return (
     <svg width="0" height="0" className="absolute" aria-hidden>
       <defs>
@@ -2140,59 +2180,63 @@ function FridgeArt({ id }: { id: (name: string) => string }) {
           <stop offset="1" style={{ stopColor: 'var(--color-brand-600)' }} />
         </linearGradient>
         <clipPath id={id('shape')}>
-          <rect width={w} height={h} rx="12" />
+          <path d={FRIDGE_SHAPE} />
         </clipPath>
         <g id={id('fridge')}>
-          <rect width={w} height={h} rx="12" fill={`url(#${id('body')})`} />
-          {/* the two doors, a little lighter than the body, with the seam between them */}
-          <rect x="4" y="4" width={w - 8} height="34" rx="8" fill="#fff" opacity="0.14" />
-          <rect x="4" y="42" width={w - 8} height={h - 46} rx="8" fill="#fff" opacity="0.14" />
-          {/* handles */}
-          <rect x="11" y="12" width="4.5" height="18" rx="2.25" fill="#fff" opacity="0.92" />
-          <rect x="11" y="50" width="4.5" height="30" rx="2.25" fill="#fff" opacity="0.92" />
-          {/* a soft shine down the side */}
-          <rect x={w - 14} y="10" width="4" height={h - 22} rx="2" fill="#fff" opacity="0.2" />
-          {/* two magnets: a round one, and a note pinned to the door */}
-          <circle cx="62" cy="21" r="5.5" style={{ fill: 'var(--color-duo-300)' }} stroke="#fff" strokeWidth="1.5" />
-          <g transform="rotate(-6 57 72)">
-            <rect x="44" y="61" width="27" height="22" rx="2.5" fill="#fff" opacity="0.95" />
-            <rect x="48" y="68" width="18" height="2.2" rx="1.1" style={{ fill: 'var(--color-brand-300)' }} />
-            <rect x="48" y="73.5" width="12" height="2.2" rx="1.1" style={{ fill: 'var(--color-brand-300)' }} />
-            <circle cx="57.5" cy="61" r="2.8" style={{ fill: 'var(--color-duo-500)' }} />
-          </g>
-          {/* the vent at the bottom */}
-          <rect x={w / 2 - 14} y={h - 9} width="28" height="3" rx="1.5" fill="#000" opacity="0.14" />
+          <path d={FRIDGE_SHAPE} fill={`url(#${id('body')})`} />
+          {/* the kick plate */}
+          <rect x="10" y={body} width={w - 20} height="10" fill="#000" opacity="0.22" />
+          {/* a small freezer door on top and the big door below, with a clear split between them */}
+          <rect x="5" y="5" width={w - 10} height="47" rx="11" fill="#fff" opacity="0.14" />
+          <rect x="5" y="59" width={w - 10} height={body - 64} rx="6" fill="#fff" opacity="0.14" />
+          <rect x="0" y="54" width={w} height="3" fill="#000" opacity="0.2" />
+          {/* a soft highlight down the left side */}
+          <rect x="9" y="11" width="5" height={body - 22} rx="2.5" fill="#fff" opacity="0.26" />
         </g>
       </defs>
     </svg>
   )
 }
 
-/** One piece: the fridge seen through its cut, with a thin light seam round it. `style` moves it in. */
-function Piece({ n, id, style }: { n: number; id: (name: string) => string; style?: CSSProperties }) {
+/**
+ * One piece: the fridge seen through its cut, with its own tone and a thin seam in the stage's
+ * colour, and the details it holds. `style` moves it in; `whole` fades its seam and tone once the
+ * fridge is paid off, so it ends as one fridge.
+ */
+function Piece({ n, id, style, whole }: { n: number; id: (name: string) => string; style?: CSSProperties; whole?: { at: number; ms: number } }) {
   const { col, row } = jigsawSlot(n)
   const d = jigsawPiecePath(col, row, CELL.w, CELL.h)
   const box = { x: col * CELL.w - REACH, y: row * CELL.h - REACH, w: CELL.w + 2 * REACH, h: CELL.h + 2 * REACH }
+  const marks: CSSProperties | undefined = whole
+    ? ({ opacity: 0.12, '--from-o': 1, animation: `hm-from ${whole.ms}ms cubic-bezier(0.23, 1, 0.32, 1) ${whole.at}ms both` } as CSSProperties)
+    : undefined
   return (
     <div className="absolute" style={{ left: JIG.fridge.x + box.x, top: JIG.fridge.y + box.y, width: box.w, height: box.h, ...style }} data-piece={n}>
       <svg width={box.w} height={box.h} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} className="overflow-visible" aria-hidden>
         <clipPath id={id(`p${n}`)}>
           <path d={d} />
         </clipPath>
-        <g clipPath={`url(#${id(`p${n}`)})`}>
-          <use href={`#${id('fridge')}`} />
-          <g clipPath={`url(#${id('shape')})`}>
-            <path d={d} fill="none" stroke="#fff" strokeOpacity="0.6" strokeWidth="1.6" />
+        <g clipPath={`url(#${id('shape')})`}>
+          <g clipPath={`url(#${id(`p${n}`)})`}>
+            <use href={`#${id('fridge')}`} />
+            <g style={marks}>
+              <rect x={box.x} y={box.y} width={box.w} height={box.h} fill="#fff" opacity={PIECE_TONE[(col + row * 2) % 3]} />
+              {/* the seam: half of it inside each neighbour, so 1.4 px between two pieces */}
+              <path d={d} fill="none" strokeWidth="1.4" className="stroke-white dark:stroke-ink-950" />
+            </g>
           </g>
         </g>
+        {DETAIL_OF(n).map((x) => (
+          <g key={x.at.join()}>{x.draw}</g>
+        ))}
       </svg>
     </div>
   )
 }
 
 /**
- * Text that crossfades from `prev` when it changes (each change remounts it by `key`): the old words
- * leave first and the new ones arrive as they go, so two lines never sit on top of each other.
+ * Text that crossfades from `prev` when it changes (each change remounts it by `key`): both stay in
+ * place, one fading out as the other fades in, so the line is never empty.
  * Still, or unchanged, it just shows.
  */
 function Swap({
@@ -2212,22 +2256,18 @@ function Swap({
   return (
     <>
       {changed && (
-        <span key={`o${text}`} className={`absolute inset-0 flex items-center justify-center ${prevClassName}`} style={out(0, Math.round(ms * 0.55))}>
+        <span
+          key={`o${text}`}
+          className={`absolute inset-0 flex items-center justify-center ${prevClassName}`}
+          style={{ opacity: 0, animation: `sx-out ${ms}ms linear both` }}
+        >
           {prev}
         </span>
       )}
       <span
         key={`i${text}`}
         className={`absolute inset-0 flex items-center justify-center ${className}`}
-        style={
-          changed
-            ? ({
-                '--from': 'translateY(3px)',
-                '--from-o': 0,
-                animation: `hm-from ${Math.round(ms * 0.7)}ms cubic-bezier(0.23, 1, 0.32, 1) ${Math.round(ms * 0.3)}ms both`,
-              } as CSSProperties)
-            : undefined
-        }
+        style={changed ? ({ '--from-o': 0, animation: `hm-from ${ms}ms linear both` } as CSSProperties) : undefined}
       >
         {text}
       </span>
@@ -2245,7 +2285,9 @@ const Jigsaw: View = ({ beat, still }) => {
   // what the frame was a moment ago, so its words crossfade (none at a beat's start: it carries over as it was)
   const p = k > 0 && !still ? jigsawFrame(beat, k - 1) : undefined
   const fx = JIG.fridge
-  const pillLeft = 180 - JIG.pill.w / 2
+  const toneChange = p && p.pill.kind !== f.pill.kind
+  // paid off: the seams fade as the shine sweeps, and it is one fridge
+  const whole = b.paidOff ? { at: M.paidOff.shimmer, ms: M.paidOff.shimmerMs } : undefined
   return (
     <>
       <FridgeArt id={id} />
@@ -2254,7 +2296,7 @@ const Jigsaw: View = ({ beat, still }) => {
       <div
         className="absolute"
         style={{
-          left: pillLeft,
+          left: 180 - JIG.pill.w / 2,
           top: JIG.pill.y - JIG.pill.h / 2,
           width: JIG.pill.w,
           height: JIG.pill.h,
@@ -2262,19 +2304,15 @@ const Jigsaw: View = ({ beat, still }) => {
         }}
         data-part="pill"
       >
-        {p && p.pill.kind !== f.pill.kind && (
-          <div key={`o${p.pill.kind}`} className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[p.pill.kind]}`} style={out(0, M.pill)} />
+        <div key={`b${f.pill.kind}`} className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[f.pill.kind]}`} />
+        {toneChange && (
+          <div
+            key={`o${p.pill.kind}`}
+            className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[p.pill.kind]}`}
+            style={{ opacity: 0, animation: `sx-out ${M.pill}ms linear both` }}
+          />
         )}
-        <div
-          key={f.pill.kind}
-          className={`absolute inset-0 rounded-full ring-1 ${PILL_LOOK[f.pill.kind]}`}
-          style={
-            p && p.pill.kind !== f.pill.kind
-              ? ({ '--from-o': 0, animation: `hm-from ${M.pill}ms cubic-bezier(0.23, 1, 0.32, 1) both` } as CSSProperties)
-              : undefined
-          }
-        />
-        <div className="absolute inset-0 whitespace-nowrap text-[11px] font-bold tabular-nums leading-none">
+        <div className="absolute inset-0 whitespace-nowrap text-[11px] font-bold tabular-nums leading-none" data-text>
           <Swap text={f.pill.text} prev={p?.pill.text} ms={M.pill} className={PILL_TEXT[f.pill.kind]} prevClassName={p ? PILL_TEXT[p.pill.kind] : undefined} />
         </div>
       </div>
@@ -2287,18 +2325,8 @@ const Jigsaw: View = ({ beat, still }) => {
         aria-hidden
         data-part="fridge"
       >
-        <rect
-          x="0.75"
-          y="0.75"
-          width={fx.w - 1.5}
-          height={fx.h - 1.5}
-          rx="11.5"
-          className="fill-brand-50/70 dark:fill-white/[0.04]"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeDasharray="4 3"
-        />
-        <g clipPath={`url(#${id('shape')})`} opacity="0.55">
+        <path d={FRIDGE_SHAPE} className="fill-brand-50/70 dark:fill-white/[0.04]" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 3" />
+        <g clipPath={`url(#${id('shape')})`} opacity="0.5">
           {Array.from({ length: JIGSAW_STORY.months }, (_, i) => {
             const s = jigsawSlot(i + 1)
             return (
@@ -2319,7 +2347,7 @@ const Jigsaw: View = ({ beat, still }) => {
         const n = i + 1
         const piece = jigsawPiece(beat, n)
         if (piece.kind === 'empty') return null
-        if (piece.kind === 'placed') return <Piece key={n} n={n} id={id} />
+        if (piece.kind === 'placed') return <Piece key={n} n={n} id={id} whole={whole} />
         const { col, row } = jigsawSlot(n)
         const slot = { x: fx.x + (col + 0.5) * CELL.w, y: fx.y + (row + 0.5) * CELL.h }
         const style =
@@ -2334,49 +2362,35 @@ const Jigsaw: View = ({ beat, still }) => {
       })}
       {/* Paid off: one light sweep across the whole fridge, then it rests */}
       {b.paidOff && (
-        <div className="absolute overflow-hidden rounded-[12px]" style={{ left: fx.x, top: fx.y, width: fx.w, height: fx.h }}>
+        <div className="absolute" style={{ left: fx.x, top: fx.y, width: fx.w, height: fx.h, clipPath: `path('${FRIDGE_SHAPE}')` }}>
           <div
-            className="absolute -top-4 left-0 h-[136px] w-[34px]"
+            className="absolute -top-4 left-0 h-[220px] w-[44px]"
             style={{
               background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.7), transparent)',
               opacity: 0,
-              transform: 'translateX(110px) skewX(-16deg)',
+              transform: 'translateX(150px) skewX(-16deg)',
               animation: `jig-shine ${M.paidOff.shimmerMs}ms cubic-bezier(0.77, 0, 0.175, 1) ${M.paidOff.shimmer}ms both`,
             }}
           />
         </div>
       )}
-      {/* the month chip, in its own column beside the fridge, over you */}
+      {/* the month chip, small and quiet, over you */}
       <div
-        className="absolute overflow-hidden rounded-2xl bg-white/90 shadow-[0_10px_22px_-14px_color-mix(in_oklab,var(--color-brand-700)_60%,transparent)] ring-1 ring-brand-100 dark:bg-ink-800/90 dark:ring-white/10"
+        className="absolute overflow-hidden rounded-xl bg-white/60 ring-1 ring-brand-100 dark:bg-white/[0.06] dark:ring-white/10"
         style={{ left: JIG.chip.x - JIG.chip.w / 2, top: JIG.chip.y - JIG.chip.h / 2, width: JIG.chip.w, height: JIG.chip.h }}
         data-part="chip"
       >
-        {/* the same two lines as the price card beside it, so the pair reads level */}
-        <div className="absolute inset-x-0 top-[9px] h-[18px]">
-          <Swap text={f.chip.month} prev={p?.chip.month} ms={M.tick} className="text-[17px] font-black leading-none text-brand-700 dark:text-brand-200" />
+        <div className="absolute inset-x-0 top-[6px] h-[13px]">
+          <Swap text={f.chip.month} prev={p?.chip.month} ms={M.tick} className="text-[13px] font-extrabold leading-none text-brand-700 dark:text-brand-200" />
         </div>
-        <div className="absolute inset-x-0 bottom-[9px] h-[10px]">
+        <div className="absolute inset-x-0 bottom-[6px] h-[9px]">
           <Swap
             text={f.chip.sub}
             prev={p?.chip.sub}
             ms={M.tick}
-            className="whitespace-nowrap text-[8.5px] font-bold uppercase leading-none tracking-[0.12em] text-slate-500 dark:text-slate-400"
+            className="whitespace-nowrap text-[7.5px] font-bold uppercase leading-none tracking-[0.12em] text-slate-500 dark:text-slate-400"
           />
         </div>
-      </div>
-      {/* what one piece costs: ₹3,000, the month's instalment, true all the way through */}
-      <div
-        className="absolute flex flex-col items-center justify-between overflow-hidden rounded-2xl pb-[9px] pt-[9px] bg-white/90 shadow-[0_10px_22px_-14px_color-mix(in_oklab,var(--color-brand-700)_60%,transparent)] ring-1 ring-brand-100 dark:bg-ink-800/90 dark:ring-white/10"
-        style={{ left: JIG.price.x - JIG.price.w / 2, top: JIG.price.y - JIG.price.h / 2, width: JIG.price.w, height: JIG.price.h }}
-        data-part="price"
-      >
-        <span className="flex h-[18px] items-center text-[15px] font-black leading-none tracking-tight text-brand-700 dark:text-brand-200">
-          {jigsawRupees(JIGSAW_EACH)}
-        </span>
-        <span className="flex h-[10px] items-center whitespace-nowrap text-[8.5px] font-bold uppercase leading-none tracking-[0.12em] text-slate-500 dark:text-slate-400">
-          Each piece
-        </span>
       </div>
       {/* the three people: avatar, name and amount, each on its own reserved line */}
       {FOLKS.map((who) => {
@@ -2384,17 +2398,17 @@ const Jigsaw: View = ({ beat, still }) => {
         const was = p ? (who.payer ? jigsawPaidLabel(p) : jigsawOwesLabel(p)) : undefined
         return (
           <div key={who.name}>
-            <At x={who.x} y={JIG.people.y} part={`avatar:${who.label}`}>
+            <At x={who.x} y={who.y} part={`avatar:${who.label}`}>
               <Person name={who.name} size={30} label={false} />
             </At>
-            <At x={who.x} y={JIG.people.name} part={`name:${who.label}`}>
+            <At x={who.x} y={who.y + LINES.name} part={`name:${who.label}`}>
               <div className="text-[11px] font-semibold leading-none text-slate-600 dark:text-slate-300">{who.label}</div>
             </At>
             <div
               className="absolute"
-              style={{ left: who.x - 48, top: JIG.people.amount - 7, width: 96, height: 14 }}
+              style={{ left: who.x - 44, top: who.y + LINES.amount - 7, width: 88, height: 14 }}
               data-part={`amount:${who.label}`}
-              data-text={text}
+              data-text
             >
               <Swap
                 text={text}

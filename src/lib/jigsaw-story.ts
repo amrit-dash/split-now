@@ -243,3 +243,15 @@ export function jigsawPiecePath(col: number, row: number, w: number, h: number):
 
 /** How far a tab can reach past its cell (px), so a piece's box leaves room for it. */
 export const jigsawTabReach = (w: number, h: number): number => Math.max(w, h) * (0.04 + 0.14 + Math.sqrt(0.14 ** 2 - 0.085 ** 2))
+
+/**
+ * The piece whose cell holds the point (x, y) of a `w` × `h` grid of cells (in the grid's own px):
+ * a detail of the picture (a handle, a magnet, the note) belongs to that piece and only shows once
+ * it is in, so a half-built fridge never shows a cut-off detail.
+ */
+export function jigsawPieceAt(x: number, y: number, w: number, h: number): number {
+  const { cols, rows } = JIGSAW_STORY
+  const col = Math.min(cols - 1, Math.max(0, Math.floor(x / w)))
+  const row = Math.min(rows - 1, Math.max(0, Math.floor(y / h)))
+  return (rows - 1 - row) * cols + col + 1
+}

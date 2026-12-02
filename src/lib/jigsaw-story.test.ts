@@ -18,6 +18,7 @@ import {
   jigsawPaidLabel,
   jigsawPaidOffLine,
   jigsawPiece,
+  jigsawPieceAt,
   jigsawPiecePath,
   jigsawPlanLine,
   jigsawRupees,
@@ -131,6 +132,16 @@ describe('How EMIs work: a fridge built one jigsaw piece a month', () => {
     expect(Array.from({ length: 12 }, (_, i) => jigsawPiece(4, i + 1).kind).every((k) => k === 'placed')).toBe(true)
     expect(jigsawEvents(3)[0]).toBe(JIGSAW_MS.payoff.text)
     expect(jigsawEvents(4)).toEqual([JIGSAW_MS.paidOff.text])
+  })
+
+  it('gives each detail of the picture to the piece whose cell holds it', () => {
+    for (let n = 1; n <= 12; n++) {
+      const { col, row } = jigsawSlot(n)
+      expect(jigsawPieceAt((col + 0.5) * 40, (row + 0.5) * 46, 40, 46), `piece ${n}`).toBe(n)
+    }
+    expect(jigsawPieceAt(0, 0, 40, 46)).toBe(10)
+    expect(jigsawPieceAt(119.9, 183.9, 40, 46)).toBe(3)
+    expect(jigsawPieceAt(500, 500, 40, 46)).toBe(3)
   })
 
   it('clicks each piece at 75% of its motion, where the keyframes put it', () => {
